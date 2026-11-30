@@ -10,6 +10,7 @@ export const keys = {
   children: ['children'] as const,
   child: (id: string) => ['child', id] as const,
   books: ['books'] as const,
+  bookContent: (id: string) => ['bookContent', id] as const,
   currentReads: (childId: string) => ['currentReads', childId] as const,
   progress: (childId: string, bookId: string) => ['progress', childId, bookId] as const,
   assignments: (childId?: string) => ['assignments', childId ?? 'all'] as const,
@@ -30,6 +31,8 @@ export const useChildren = () => useQuery({ queryKey: keys.children, queryFn: ()
 export const useChild = (id: string | undefined) =>
   useQuery({ queryKey: keys.child(id ?? ''), queryFn: () => api.children.get(id!), enabled: !!id });
 export const useBooks = () => useQuery({ queryKey: keys.books, queryFn: () => api.books.list() });
+export const useBookContent = (bookId: string | undefined) =>
+  useQuery({ queryKey: keys.bookContent(bookId ?? ''), queryFn: () => api.books.getContent(bookId!), enabled: !!bookId });
 export const useCurrentReads = (childId: string | undefined) =>
   useQuery({ queryKey: keys.currentReads(childId ?? ''), queryFn: () => api.books.listCurrentReads(childId!), enabled: !!childId });
 export const useBookProgress = (childId: string | undefined, bookId: string | undefined) =>

@@ -15,6 +15,7 @@ import { RequireRole } from '@/features/auth/RequireRole';
 import { DashboardPage } from '@/features/parent/DashboardPage';
 import { FamilyPage } from '@/features/parent/FamilyPage';
 import { TasksPage } from '@/features/parent/TasksPage';
+import { LibraryPage } from '@/features/parent/LibraryPage';
 import { RulesPage } from '@/features/parent/RulesPage';
 import { PlaytimePage } from '@/features/parent/PlaytimePage';
 import { SettingsPage } from '@/features/parent/SettingsPage';
@@ -38,6 +39,7 @@ export function AppRoutes() {
         <Route index element={<DashboardPage />} />
         <Route path="family" element={<FamilyPage />} />
         <Route path="tasks" element={<TasksPage />} />
+        <Route path="library" element={<LibraryPage />} />
         <Route path="rules" element={<RulesPage />} />
         <Route path="playtime" element={<PlaytimePage />} />
         <Route path="settings" element={<SettingsPage />} />

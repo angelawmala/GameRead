@@ -9,7 +9,6 @@ import {
   useSignIn,
   useProviderSignIn,
   useJoinWithCode,
-  useDemoSignIn,
 } from '@/hooks/mutations';
 
 const signUpSchema = z.object({
@@ -44,7 +43,6 @@ export function AuthPage() {
   const signInMutation = useSignIn();
   const providerMutation = useProviderSignIn();
   const joinCodeMutation = useJoinWithCode();
-  const demoMutation = useDemoSignIn();
 
   const signUpForm = useForm<SignUpForm>({
     resolver: zodResolver(signUpSchema),
@@ -107,18 +105,6 @@ export function AuthPage() {
     providerMutation.mutate(provider, {
       onSuccess: () => {
         toast.success(`Signed in with ${provider}`);
-        navigate('/parent');
-      },
-      onError: (err) => {
-        toast.error(err.message);
-      },
-    });
-  };
-
-  const handleDemo = () => {
-    demoMutation.mutate('parent', {
-      onSuccess: () => {
-        toast.success('Signed in as demo parent');
         navigate('/parent');
       },
       onError: (err) => {
@@ -193,22 +179,6 @@ export function AuthPage() {
                 Connect Device
               </Button>
 
-              <div className="text-center pt-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    demoMutation.mutate('child', {
-                      onSuccess: () => {
-                        toast.success('Entered child demo mode');
-                        navigate('/child');
-                      },
-                    });
-                  }}
-                  className="text-sm text-accent hover:underline font-medium"
-                >
-                  Try the child demo
-                </button>
-              </div>
             </form>
           ) : (
             /* Parent Sign Up / Log In */
@@ -319,46 +289,16 @@ export function AuthPage() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 pt-2">
-                  <Button
-                    type="button"
-                    variant="solid"
-                    className="h-10 text-xs"
-                    onClick={() => handleProvider('google')}
-                    disabled={providerMutation.isPending}
-                  >
-                    Google
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="solid"
-                    className="h-10 text-xs"
-                    onClick={() => handleProvider('apple')}
-                    disabled={providerMutation.isPending}
-                  >
-                    Apple
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="solid"
-                    className="h-10 text-xs"
-                    onClick={() => handleProvider('other')}
-                    disabled={providerMutation.isPending}
-                  >
-                    Other
-                  </Button>
-                </div>
+                <Button
+                  type="button"
+                  variant="solid"
+                  className="h-10 w-full text-xs"
+                  onClick={() => handleProvider('google')}
+                  disabled={providerMutation.isPending}
+                >
+                  Continue with Google
+                </Button>
 
-                <div className="text-center pt-3 border-t border-navy/10">
-                  <button
-                    type="button"
-                    onClick={handleDemo}
-                    className="text-sm font-semibold text-accent hover:underline"
-                    disabled={demoMutation.isPending}
-                  >
-                    Try the demo
-                  </button>
-                </div>
               </div>
             </div>
           )}

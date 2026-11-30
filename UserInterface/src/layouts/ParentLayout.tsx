@@ -7,6 +7,7 @@ const items: NavItem[] = [
   { label: 'Home', to: '/parent', end: true },
   { label: 'My Family', to: '/parent/family' },
   { label: 'Assigned Tasks', to: '/parent/tasks' },
+  { label: 'Library', to: '/parent/library' },
   { label: 'Rules', to: '/parent/rules' },
   { label: 'Playtime & History', to: '/parent/playtime' },
 ];

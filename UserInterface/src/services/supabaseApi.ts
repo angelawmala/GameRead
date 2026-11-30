@@ -1,8 +1,9 @@
 import type { GameReadApi } from './api';
 import { supabase } from './supabaseClient';
 import type { Database } from '@/types/supabase';
+import { ingest, generateCover } from '@/lib/ingest';
 import type {
-  Alert, AlertSeverity, AlertType, Assignment, Book, BookProgress, Child, LedgerEntry,
+  Alert, Assignment, Book, BookProgress, Child, LedgerEntry,
   LiveState, Preferences, Profile, ReadingSession, Rule, RewardSettings, ScheduleBlock,
   Stats, Wallet,
 } from '@/types/db';
@@ -18,14 +19,11 @@ import type {
  *  - signIn uses the email address (Supabase auths by email); username-only login would need
  *    a public lookup RPC and is intentionally not exposed.
  *  - signInWithProvider starts an OAuth redirect; the Profile resolves after the redirect.
- *  - resetDemo is a mock-only concept and is a no-op here.
  *  - subscribe() relies on Realtime being enabled for the public tables.
  */
 
 type Tables = Database['public']['Tables'];
 type LiveRow = Tables['live_state']['Row'];
-
-const DEMO_PARENT = { email: 'demo.parent@gameread.app', password: 'demo1234' };
 
 function fail(error: { message: string } | null): void {
   if (error) throw new Error(error.message);
@@ -71,26 +69,30 @@ export const supabaseApi: GameReadApi = {
         options: { data: { username, role, display_name: username } },
       });
       fail(error);
-      return fetchProfile(data.user!.id);
+      const user = data.user;
+      if (!user) throw new Error('Sign-up failed. Please try again.');
+      // No session means "Confirm email" is enabled: the user can't enter the app until they
+      // confirm, so say that instead of silently bouncing off the protected route.
+      if (!data.session) {
+        throw new Error('Account created — check your email to confirm it, then sign in.');
+      }
+      return fetchProfile(user.id);
     },
     async signIn({ identifier, password }) {
+      // Accept either a username or an email. Supabase auths by email, so resolve a
+      // username to its email first via the email_for_identifier RPC.
+      let email = identifier;
       if (!identifier.includes('@')) {
-        throw new Error('Sign in with your email address.');
+        const lookup = await supabase.rpc('email_for_identifier', { p_identifier: identifier });
+        fail(lookup.error);
+        if (!lookup.data) throw new Error('No account found with that username.');
+        email = lookup.data as string;
       }
-      const { data, error } = await supabase.auth.signInWithPassword({ email: identifier, password });
-      fail(error);
-      return fetchProfile(data.user!.id);
-    },
-    async signInAsDemo(role) {
-      if (role === 'parent') {
-        const { data, error } = await supabase.auth.signInWithPassword(DEMO_PARENT);
-        fail(error);
-        return fetchProfile(data.user!.id);
+      const res = await supabase.auth.signInWithPassword({ email, password });
+      if (res.error) {
+        throw new Error('This account uses Google sign-in — tap "Continue with Google".');
       }
-      // Demo child: an anonymous device session (pair with a family code for real data).
-      const { data, error } = await supabase.auth.signInAnonymously();
-      fail(error);
-      return fetchProfile(data.user!.id);
+      return fetchProfile(res.data.user!.id);
     },
     async signInWithProvider(provider) {
       if (provider === 'other') throw new Error('Unsupported sign-in provider.');
@@ -99,8 +101,10 @@ export const supabaseApi: GameReadApi = {
         options: { redirectTo: window.location.origin },
       });
       fail(error);
-      // The browser redirects to the provider; this line is only reached if it does not.
-      return fetchProfile(await requireUid());
+      // signInWithOAuth redirects the whole page to the provider, so there is no session
+      // to read here. Block so no premature success/navigate runs; the returning session is
+      // handled by useAuthSync()'s onAuthStateChange listener (src/hooks/useAuthSync.ts).
+      return new Promise<never>(() => {});
     },
     async joinWithFamilyCode(code) {
       const { data: { session } } = await supabase.auth.getSession();
@@ -156,6 +160,44 @@ export const supabaseApi: GameReadApi = {
       const { data, error } = await supabase.from('books').select('*');
       fail(error);
       return (data ?? []) as Book[];
+    },
+    async add({ title, author, level }, file) {
+      const parentId = await requireUid();
+      const { text, totalPages, format } = await ingest(file);
+      const id = crypto.randomUUID();
+      const ext = (file.name.split('.').pop() ?? 'bin').toLowerCase();
+      const originalPath = `${parentId}/${id}/original.${ext}`;
+      const contentPath = `${parentId}/${id}/content.txt`;
+
+      fail((await supabase.storage.from('book-files').upload(originalPath, file)).error);
+      const contentBlob = new Blob([text], { type: 'text/plain' });
+      fail((await supabase.storage.from('book-files').upload(contentPath, contentBlob)).error);
+
+      const cover = generateCover(title);
+      const { data, error } = await supabase.from('books').insert({
+        id, title, author, level, total_pages: totalPages,
+        added_by_parent_id: parentId, source_format: format,
+        original_path: originalPath, content_path: contentPath, original_filename: file.name,
+        cover_color: cover.color, cover_accent: cover.accent, cover_motif: cover.motif,
+      }).select().single();
+      fail(error);
+      return data as Book;
+    },
+    async remove(bookId) {
+      const { data: book } = await supabase.from('books')
+        .select('original_path, content_path').eq('id', bookId).maybeSingle();
+      const paths = [book?.original_path, book?.content_path].filter((p): p is string => !!p);
+      if (paths.length) await supabase.storage.from('book-files').remove(paths);
+      fail((await supabase.from('books').delete().eq('id', bookId)).error);
+    },
+    async getContent(bookId) {
+      const { data: book, error } = await supabase.from('books')
+        .select('content_path').eq('id', bookId).single();
+      fail(error);
+      if (!book?.content_path) throw new Error('This book has no readable content.');
+      const dl = await supabase.storage.from('book-files').download(book.content_path);
+      fail(dl.error);
+      return (await dl.data!.text());
     },
     async listCurrentReads(childId) {
       const { data, error } = await supabase.from('current_reads')
@@ -262,11 +304,6 @@ export const supabaseApi: GameReadApi = {
       fail(error);
       return toLiveState(data as unknown as LiveRow);
     },
-    async simulateBlockedApp(childId, variant = 'blocked_app') {
-      const { data, error } = await supabase.rpc('simulate_blocked_app', { p_child: childId, p_variant: variant });
-      fail(error);
-      return toLiveState(data as unknown as LiveRow);
-    },
   },
 
   rules: {
@@ -336,19 +373,6 @@ export const supabaseApi: GameReadApi = {
     async acknowledge(id) {
       fail((await supabase.from('alerts').update({ acknowledged: true }).eq('id', id)).error);
     },
-    async fire(childId, type) {
-      const copy: Record<AlertType, [AlertSeverity, string]> = {
-        terminate_attempt: ['high', 'Attempt to end the GameRead process from Task Manager.'],
-        file_modified: ['high', 'A GameRead program file was modified.'],
-        clock_changed: ['medium', 'System clock was changed by 2 hours.'],
-        blocked_app: ['low', 'A blocked application was launched and closed.'],
-      };
-      const [severity, message] = copy[type];
-      const { data, error } = await supabase.from('alerts')
-        .insert({ child_id: childId, type, severity, message }).select().single();
-      fail(error);
-      return data as Alert;
-    },
   },
 
   playtime: {
@@ -417,10 +441,5 @@ export const supabaseApi: GameReadApi = {
       .on('postgres_changes', { event: '*', schema: 'public' }, () => onChange())
       .subscribe();
     return () => { void supabase.removeChannel(channel); };
-  },
-
-  async resetDemo() {
-    // Mock-only concept; no-op against the real backend.
-    console.warn('resetDemo() is a mock-only operation and does nothing against Supabase.');
   },
 };

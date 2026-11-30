@@ -1,150 +1,132 @@
-import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Card, Button, useToast } from '@/components/ui';
-import { Clock, ShieldAlert, History, Wallet, CheckCircle } from 'lucide-react';
+import { Clock, ShieldAlert, History, Wallet as WalletIcon, CheckCircle } from 'lucide-react';
+import { Card, Button, DataState, useToast } from '@/components/ui';
+import { useActiveChild } from '@/hooks/useActiveChild';
+import { useWallet, useRewardSettings, useLedger, useAlerts } from '@/hooks/queries';
+import { useAcknowledgeAlert } from '@/hooks/mutations';
+
+const fmtWhen = (iso: string): string => new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export function PlaytimePage() {
   const toast = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
-  const currentTab = searchParams.get('tab') || 'playtime';
+  const tab = searchParams.get('tab') ?? 'playtime';
+  const setTab = (t: string): void => setSearchParams({ tab: t });
 
-  const setTab = (tab: string) => {
-    setSearchParams({ tab });
-  };
+  const { childId, children, setChildId } = useActiveChild();
+  const { data: wallet } = useWallet(childId);
+  const { data: settings } = useRewardSettings(childId);
+  const { data: ledger = [], isLoading: ledgerLoading, isError: ledgerError, error: ledgerErr } = useLedger(childId);
+  const { data: alerts = [], isLoading: alertsLoading, isError: alertsError, error: alertsErr } = useAlerts(childId);
+  const ack = useAcknowledgeAlert();
 
-  // Sample tamper alerts
-  const [alerts, setAlerts] = useState([
-    { id: '1', child: 'Leo', type: 'Tamper Attempt', description: 'Attempted to bypass screen lock at 4:15 PM', time: '10 mins ago', acknowledged: false },
-    { id: '2', child: 'Emma', type: 'Time Limit Reached', description: 'Daily playtime cap reached; session locked.', time: '2 hours ago', acknowledged: true },
-  ]);
-
-  const handleAcknowledge = (id: string) => {
-    setAlerts(alerts.map(a => a.id === id ? { ...a, acknowledged: true } : a));
-    toast.success('Alert acknowledged');
-  };
+  const tabBtn = (t: string, label: string): JSX.Element => (
+    <button
+      type="button" onClick={() => setTab(t)}
+      className={`rounded-pill px-6 py-2 text-sm font-semibold transition-colors ${
+        tab === t ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
+      }`}
+    >
+      {label}
+    </button>
+  );
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-card shadow-window">
+      <div className="flex flex-col gap-4 rounded-card bg-white p-6 shadow-window sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-navy">Playtime & History</h1>
-          <p className="text-sm text-navy-soft">Review wallet balances, historical activity logs, and security tamper alerts.</p>
+          <h1 className="text-2xl font-semibold text-navy">Playtime &amp; History</h1>
+          <p className="text-sm text-navy-soft">Wallet balance, activity ledger, and security alerts.</p>
         </div>
+        {children.length > 0 && (
+          <select
+            value={childId ?? ''} onChange={(e) => setChildId(e.target.value)}
+            className="rounded-pill border border-navy/20 bg-cream px-4 py-2 text-sm font-semibold text-navy focus:outline-none focus:ring-2 focus:ring-accent"
+          >
+            {children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
       </div>
 
-      {/* Tabs Switcher */}
-      <div className="flex rounded-pill bg-blue/20 p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setTab('playtime')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            currentTab === 'playtime' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          Playtime Wallet
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('history')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            currentTab === 'history' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          History Ledger
-        </button>
-        <button
-          type="button"
-          onClick={() => setTab('alerts')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            currentTab === 'alerts' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          Security Alerts
-        </button>
+      <div className="flex w-fit rounded-pill bg-blue/20 p-1">
+        {tabBtn('playtime', 'Playtime Wallet')}
+        {tabBtn('history', 'History Ledger')}
+        {tabBtn('alerts', 'Security Alerts')}
       </div>
 
-      {/* Tab 1: Playtime Wallet */}
-      {currentTab === 'playtime' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <Card className="p-6 bg-white shadow-window space-y-2">
-            <p className="text-xs uppercase tracking-wider text-navy-soft font-semibold">Available Balance</p>
-            <div className="text-3xl font-bold text-navy flex items-center gap-2">
-              <Wallet className="h-6 w-6 text-accent" /> 45 mins
-            </div>
-            <p className="text-xs text-navy-soft">Earned from today's reading session.</p>
+      {tab === 'playtime' && (
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
+          <Card className="space-y-2 bg-white p-6 shadow-window">
+            <p className="text-xs font-semibold uppercase tracking-wider text-navy-soft">Available Balance</p>
+            <div className="flex items-center gap-2 text-3xl font-bold text-navy"><WalletIcon className="h-6 w-6 text-accent" /> {wallet?.balance_minutes ?? 0} mins</div>
+            <p className="text-xs text-navy-soft">Earned reading minutes available to spend.</p>
           </Card>
-
-          <Card className="p-6 bg-white shadow-window space-y-2">
-            <p className="text-xs uppercase tracking-wider text-navy-soft font-semibold">Daily Cap Limit</p>
-            <div className="text-3xl font-bold text-navy flex items-center gap-2">
-              <Clock className="h-6 w-6 text-success" /> 120 mins
-            </div>
-            <p className="text-xs text-navy-soft">Maximum allowed play per day.</p>
+          <Card className="space-y-2 bg-white p-6 shadow-window">
+            <p className="text-xs font-semibold uppercase tracking-wider text-navy-soft">Daily Cap</p>
+            <div className="flex items-center gap-2 text-3xl font-bold text-navy"><Clock className="h-6 w-6 text-success" /> {wallet?.daily_cap_minutes ?? settings?.daily_cap_minutes ?? 0} mins</div>
+            <p className="text-xs text-navy-soft">{wallet?.cap_remaining_minutes ?? 0} mins remaining today.</p>
           </Card>
-
-          <Card className="p-6 bg-white shadow-window space-y-2">
-            <p className="text-xs uppercase tracking-wider text-navy-soft font-semibold">Ratio Multiplier</p>
-            <div className="text-3xl font-bold text-navy">0.5x</div>
-            <p className="text-xs text-navy-soft">2 mins reading = 1 min playtime.</p>
+          <Card className="space-y-2 bg-white p-6 shadow-window">
+            <p className="text-xs font-semibold uppercase tracking-wider text-navy-soft">Ratio Multiplier</p>
+            <div className="text-3xl font-bold text-navy">{settings?.ratio ?? 0}x</div>
+            <p className="text-xs text-navy-soft">Play minutes earned per reading minute.</p>
           </Card>
         </div>
       )}
 
-      {/* Tab 2: History Ledger */}
-      {currentTab === 'history' && (
-        <Card className="p-6 bg-white shadow-window space-y-4">
-          <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-            <History className="h-5 w-5 text-accent" /> Activity Ledger
-          </h2>
-          <div className="divide-y divide-navy/10 text-sm">
-            <div className="py-3 flex justify-between items-center">
-              <div>
-                <p className="font-medium text-navy">Read "The Magic Treehouse" (Chapters 1-3)</p>
-                <p className="text-xs text-navy-soft">Today at 3:30 PM • 30 mins reading</p>
-              </div>
-              <span className="text-success font-semibold text-xs bg-success/10 px-2.5 py-1 rounded-pill">+15 min play earned</span>
+      {tab === 'history' && (
+        <Card className="space-y-4 bg-white p-6 shadow-window">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><History className="h-5 w-5 text-accent" /> Activity Ledger</h2>
+          <DataState isLoading={ledgerLoading} error={ledgerError ? ledgerErr : undefined} isEmpty={ledger.length === 0}
+            emptyMessage="No activity yet.">
+            <div className="divide-y divide-navy/10 text-sm">
+              {ledger.map((l) => (
+                <div key={l.id} className="flex items-center justify-between py-3">
+                  <div>
+                    <p className="font-medium text-navy">{l.note || (l.kind === 'earned' ? 'Reading reward' : 'Play time')}</p>
+                    <p className="text-xs text-navy-soft">{fmtWhen(l.created_at)}</p>
+                  </div>
+                  <span className={`rounded-pill px-2.5 py-1 text-xs font-semibold ${
+                    l.kind === 'earned' ? 'bg-success/10 text-success' : 'bg-danger/10 text-danger'
+                  }`}>
+                    {l.kind === 'earned' ? '+' : '−'}{l.minutes} min
+                  </span>
+                </div>
+              ))}
             </div>
-            <div className="py-3 flex justify-between items-center">
-              <div>
-                <p className="font-medium text-navy">Played Minecraft</p>
-                <p className="text-xs text-navy-soft">Today at 4:00 PM • 45 mins usage</p>
-              </div>
-              <span className="text-danger font-semibold text-xs bg-danger/10 px-2.5 py-1 rounded-pill">-45 min wallet deduction</span>
-            </div>
-          </div>
+          </DataState>
         </Card>
       )}
 
-      {/* Tab 3: Security Alerts */}
-      {currentTab === 'alerts' && (
-        <Card className="p-6 bg-white shadow-window space-y-4">
-          <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-            <ShieldAlert className="h-5 w-5 text-danger" /> Tamper & Security Feed
-          </h2>
-          <div className="space-y-3">
-            {alerts.map((alert) => (
-              <div key={alert.id} className="p-4 rounded-card border border-navy/10 bg-cream/30 flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-semibold text-navy">{alert.child}</span>
-                    <span className="text-xs px-2 py-0.5 rounded-pill bg-danger/10 text-danger font-medium">{alert.type}</span>
-                    <span className="text-xs text-navy-soft">• {alert.time}</span>
+      {tab === 'alerts' && (
+        <Card className="space-y-4 bg-white p-6 shadow-window">
+          <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><ShieldAlert className="h-5 w-5 text-danger" /> Tamper &amp; Security Feed</h2>
+          <DataState isLoading={alertsLoading} error={alertsError ? alertsErr : undefined} isEmpty={alerts.length === 0}
+            emptyMessage="No alerts. These appear when the device agent reports tampering.">
+            <div className="space-y-3">
+              {alerts.map((al) => (
+                <div key={al.id} className="flex items-center justify-between gap-4 rounded-card border border-navy/10 bg-cream/30 p-4">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded-pill bg-danger/10 px-2 py-0.5 text-xs font-medium text-danger">{al.type}</span>
+                      <span className="text-xs text-navy-soft">• {fmtWhen(al.created_at)}</span>
+                    </div>
+                    <p className="text-sm text-navy-soft">{al.message}</p>
                   </div>
-                  <p className="text-sm text-navy-soft">{alert.description}</p>
+                  {al.acknowledged ? (
+                    <span className="flex items-center gap-1 text-xs font-medium text-success"><CheckCircle className="h-4 w-4" /> Acknowledged</span>
+                  ) : (
+                    <Button
+                      variant="primary" className="h-8 text-xs"
+                      onClick={() => ack.mutate(al.id, { onSuccess: () => toast.success('Alert acknowledged') })}
+                    >
+                      Acknowledge
+                    </Button>
+                  )}
                 </div>
-                {alert.acknowledged ? (
-                  <span className="text-xs text-success font-medium flex items-center gap-1">
-                    <CheckCircle className="h-4 w-4" /> Acknowledged
-                  </span>
-                ) : (
-                  <Button variant="primary" className="text-xs h-8" onClick={() => handleAcknowledge(alert.id)}>
-                    Acknowledge
-                  </Button>
-                )}
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          </DataState>
         </Card>
       )}
     </div>

@@ -41,6 +41,8 @@ export interface Book {
   cover_color: string;
   cover_accent: string;
   cover_motif: CoverMotif;
+  /** Source document format (pdf/docx/epub/txt/md) for uploaded books. */
+  source_format?: string | null;
 }
 
 export type AssignmentStatus = 'not_started' | 'in_progress' | 'done';

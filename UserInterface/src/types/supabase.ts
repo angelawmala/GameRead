@@ -122,32 +122,47 @@ export type Database = {
       }
       books: {
         Row: {
+          added_by_parent_id: string | null
           author: string
+          content_path: string | null
           cover_accent: string
           cover_color: string
           cover_motif: string
           id: string
           level: string
+          original_filename: string | null
+          original_path: string | null
+          source_format: string | null
           title: string
           total_pages: number
         }
         Insert: {
+          added_by_parent_id?: string | null
           author: string
+          content_path?: string | null
           cover_accent: string
           cover_color: string
           cover_motif: string
           id?: string
           level: string
+          original_filename?: string | null
+          original_path?: string | null
+          source_format?: string | null
           title: string
           total_pages: number
         }
         Update: {
+          added_by_parent_id?: string | null
           author?: string
+          content_path?: string | null
           cover_accent?: string
           cover_color?: string
           cover_motif?: string
           id?: string
           level?: string
+          original_filename?: string | null
+          original_path?: string | null
+          source_format?: string | null
           title?: string
           total_pages?: number
         }
@@ -472,6 +487,7 @@ export type Database = {
         Args: { p_code: string }
         Returns: Database["public"]["Tables"]["profiles"]["Row"]
       }
+      email_for_identifier: { Args: { p_identifier: string }; Returns: string }
       get_wallet: {
         Args: { p_child: string }
         Returns: {

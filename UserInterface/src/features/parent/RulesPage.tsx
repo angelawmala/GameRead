@@ -1,179 +1,213 @@
-import { useState } from 'react';
-import { Card, Button, useToast } from '@/components/ui';
-import { Sliders, Clock, Shield, Check } from 'lucide-react';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
+import { Sliders, Clock, Shield, Check, Plus, Trash2 } from 'lucide-react';
+import { Card, Button, Input, Select, useToast } from '@/components/ui';
+import { useActiveChild } from '@/hooks/useActiveChild';
+import { useRules, useSchedule, useRewardSettings } from '@/hooks/queries';
+import { useAddRule, useRemoveRule, useSaveSchedule, useSaveRewards } from '@/hooks/mutations';
+import type { RuleKind, ScheduleKind } from '@/types/db';
 
-export function RulesPage() {
+const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const HOURS = Array.from({ length: 16 }, (_, i) => i + 6); // 06:00–21:00
+
+function AppsTab({ childId }: { childId: string | undefined }) {
   const toast = useToast();
-  const [activeTab, setActiveTab] = useState<'apps' | 'schedules' | 'rewards'>('apps');
-  
-  // Apps tab state
-  const [whitelist, setWhitelist] = useState(['Minecraft', 'Roblox', 'Duolingo']);
-  const [blacklist, setBlacklist] = useState(['TikTok', 'Instagram']);
-  const [newApp, setNewApp] = useState('');
+  const { data: rules = [] } = useRules(childId);
+  const addRule = useAddRule();
+  const removeRule = useRemoveRule();
+  const [exe, setExe] = useState('');
+  const [kind, setKind] = useState<RuleKind>('block');
 
-  // Rewards tab state
-  const [readingToPlayRatio, setReadingToPlayRatio] = useState(0.5);
-  const [dailyCap, setDailyCap] = useState(120);
-
-  const handleAddApp = (type: 'whitelist' | 'blacklist') => {
-    if (!newApp.trim()) return;
-    if (type === 'whitelist') {
-      setWhitelist([...whitelist, newApp.trim()]);
-    } else {
-      setBlacklist([...blacklist, newApp.trim()]);
-    }
-    toast.success(`Added ${newApp} to ${type}`);
-    setNewApp('');
+  const add = (e: FormEvent): void => {
+    e.preventDefault();
+    if (!childId || !exe.trim()) return;
+    addRule.mutate({ child_id: childId, kind, exe_name: exe.trim() }, {
+      onSuccess: () => { toast.success('Rule added.'); setExe(''); },
+      onError: (err) => toast.error(err.message),
+    });
   };
 
-  const handleSaveRules = () => {
-    toast.success('Rules updated and synchronized successfully!');
-  };
+  const cols = [
+    { title: 'Allowed', tone: 'text-success', list: rules.filter((r) => r.kind === 'allow') },
+    { title: 'Blocked', tone: 'text-danger', list: rules.filter((r) => r.kind === 'block') },
+  ];
 
   return (
     <div className="space-y-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-card shadow-window">
+      <form onSubmit={add} className="flex flex-wrap items-end gap-2 rounded-card bg-white p-4 shadow-window">
+        <div className="min-w-[180px] flex-1"><Input label="Application (.exe)" value={exe} onChange={(e) => setExe(e.target.value)} placeholder="e.g. Roblox.exe" /></div>
+        <div className="w-40"><Select label="Type" value={kind} onChange={(e) => setKind(e.target.value as RuleKind)} options={[{ value: 'block', label: 'Block' }, { value: 'allow', label: 'Allow' }]} /></div>
+        <Button variant="primary" type="submit" className="h-12" loading={addRule.isPending} disabled={!childId}><Plus className="mr-1 h-4 w-4" /> Add</Button>
+      </form>
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        {cols.map((col) => (
+          <Card key={col.title} className="space-y-3 bg-white p-6 shadow-window">
+            <h2 className={`flex items-center gap-2 text-lg font-semibold ${col.tone}`}><Shield className="h-5 w-5" /> {col.title}</h2>
+            {col.list.length === 0 ? <p className="text-sm text-navy-soft">Nothing here yet.</p> : (
+              <ul className="space-y-2">
+                {col.list.map((r) => (
+                  <li key={r.id} className="flex items-center justify-between rounded-pill bg-cream/60 px-3 py-1.5 text-sm">
+                    <span className="font-mono text-navy">{r.exe_name}</span>
+                    <button type="button" onClick={() => removeRule.mutate(r.id)} aria-label={`Remove ${r.exe_name}`} className="text-danger"><Trash2 className="h-4 w-4" /></button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SchedulesTab({ childId }: { childId: string | undefined }) {
+  const toast = useToast();
+  const { data: blocks = [] } = useSchedule(childId);
+  const save = useSaveSchedule();
+  const [grid, setGrid] = useState<Record<string, ScheduleKind>>({});
+
+  useEffect(() => {
+    const g: Record<string, ScheduleKind> = {};
+    for (const b of blocks) g[`${b.day}-${b.hour}`] = b.kind;
+    setGrid(g);
+  }, [blocks]);
+
+  const cycle = (day: number, hour: number): void => {
+    const key = `${day}-${hour}`;
+    setGrid((prev) => {
+      const next = { ...prev };
+      const cur = prev[key];
+      if (!cur) next[key] = 'reading';
+      else if (cur === 'reading') next[key] = 'lockdown';
+      else delete next[key];
+      return next;
+    });
+  };
+
+  const onSave = (): void => {
+    if (!childId) return;
+    const out = Object.entries(grid).map(([k, kind]) => {
+      const [day, hour] = k.split('-').map(Number);
+      return { day, hour, kind };
+    });
+    save.mutate({ childId, blocks: out }, { onSuccess: () => toast.success('Schedule saved.'), onError: (e) => toast.error(e.message) });
+  };
+
+  const cellClass = (kind?: ScheduleKind): string =>
+    kind === 'reading' ? 'bg-success/70' : kind === 'lockdown' ? 'bg-danger/70' : 'bg-cream hover:bg-blue/20';
+
+  return (
+    <Card className="space-y-4 bg-white p-6 shadow-window">
+      <div className="flex items-center justify-between">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Clock className="h-5 w-5 text-accent" /> Weekly Schedule</h2>
+        <Button variant="primary" className="h-9 text-xs" onClick={onSave} loading={save.isPending} disabled={!childId}><Check className="mr-1 h-4 w-4" /> Save</Button>
+      </div>
+      <p className="text-sm text-navy-soft">Click a cell to cycle it: reading-allowed → lockdown → off.</p>
+      <div className="flex gap-4 text-xs text-navy-soft">
+        <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-success/70" /> Reading</span>
+        <span className="flex items-center gap-1"><span className="h-3 w-3 rounded bg-danger/70" /> Lockdown</span>
+      </div>
+      <div className="overflow-x-auto">
+        <div className="grid min-w-[520px]" style={{ gridTemplateColumns: '52px repeat(7, 1fr)' }}>
+          <div />
+          {DAYS.map((d) => <div key={d} className="pb-1 text-center text-xs font-semibold text-navy">{d}</div>)}
+          {HOURS.map((h) => (
+            <Fragment key={h}>
+              <div className="pr-2 text-right text-[11px] leading-7 text-navy-soft">{String(h).padStart(2, '0')}:00</div>
+              {DAYS.map((_, day) => (
+                <button
+                  key={day} type="button" onClick={() => cycle(day, h)}
+                  className={`m-0.5 h-6 rounded transition-colors ${cellClass(grid[`${day}-${h}`])}`}
+                  aria-label={`${DAYS[day]} ${h}:00 ${grid[`${day}-${h}`] ?? 'off'}`}
+                />
+              ))}
+            </Fragment>
+          ))}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function RewardsTab({ childId }: { childId: string | undefined }) {
+  const toast = useToast();
+  const { data: settings } = useRewardSettings(childId);
+  const save = useSaveRewards();
+  const [ratio, setRatio] = useState(0.3);
+  const [cap, setCap] = useState(120);
+
+  useEffect(() => {
+    if (settings) { setRatio(settings.ratio); setCap(settings.daily_cap_minutes); }
+  }, [settings]);
+
+  const onSave = (): void => {
+    if (!childId) return;
+    save.mutate({ child_id: childId, ratio, daily_cap_minutes: cap }, {
+      onSuccess: () => toast.success('Rewards saved.'),
+      onError: (e) => toast.error(e.message),
+    });
+  };
+
+  return (
+    <Card className="max-w-xl space-y-6 bg-white p-6 shadow-window">
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Sliders className="h-5 w-5 text-accent" /> Reading-to-Play Ratio</h2>
+      <div className="space-y-2">
+        <div className="flex justify-between text-sm font-semibold text-navy"><span>Play minutes per reading minute</span><span className="text-accent">{ratio}x</span></div>
+        <input type="range" min="0.1" max="2" step="0.1" value={ratio} onChange={(e) => setRatio(parseFloat(e.target.value))} className="w-full cursor-pointer accent-accent" />
+      </div>
+      <div className="space-y-2 border-t border-navy/10 pt-4">
+        <label className="block text-sm font-semibold text-navy">Daily play cap (minutes)</label>
+        <input type="number" min={0} value={cap} onChange={(e) => setCap(parseInt(e.target.value) || 0)} className="w-full rounded-pill border border-navy/20 bg-cream px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent" />
+      </div>
+      <div className="flex justify-end"><Button variant="primary" onClick={onSave} loading={save.isPending} disabled={!childId}><Check className="mr-1 h-4 w-4" /> Save</Button></div>
+    </Card>
+  );
+}
+
+export function RulesPage() {
+  const { childId, children, setChildId } = useActiveChild();
+  const [tab, setTab] = useState<'apps' | 'schedules' | 'rewards'>('apps');
+
+  const tabBtn = (t: 'apps' | 'schedules' | 'rewards', label: string) => (
+    <button
+      type="button" onClick={() => setTab(t)}
+      className={`rounded-pill px-6 py-2 text-sm font-semibold transition-colors ${
+        tab === t ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
+      }`}
+    >
+      {label}
+    </button>
+  );
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 rounded-card bg-white p-6 shadow-window sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-navy">Rules & Controls</h1>
-          <p className="text-sm text-navy-soft">Configure allowed apps, screen schedules, and reading-to-play reward ratios.</p>
+          <h1 className="text-2xl font-semibold text-navy">Rules &amp; Controls</h1>
+          <p className="text-sm text-navy-soft">Allowed apps, screen schedules, and reward ratios — per child.</p>
         </div>
-        <Button variant="primary" className="text-xs h-10" onClick={handleSaveRules}>
-          <Check className="h-4 w-4 mr-2" /> Save Changes
-        </Button>
+        {children.length > 0 && (
+          <select
+            value={childId ?? ''} onChange={(e) => setChildId(e.target.value)}
+            className="rounded-pill border border-navy/20 bg-cream px-4 py-2 text-sm font-semibold text-navy focus:outline-none focus:ring-2 focus:ring-accent"
+          >
+            {children.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        )}
       </div>
 
-      {/* Tabs Switcher */}
-      <div className="flex rounded-pill bg-blue/20 p-1 w-fit">
-        <button
-          type="button"
-          onClick={() => setActiveTab('apps')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            activeTab === 'apps' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          Apps & Whitelist
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('schedules')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            activeTab === 'schedules' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          Schedules
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveTab('rewards')}
-          className={`py-2 px-6 text-sm font-semibold rounded-pill transition-colors ${
-            activeTab === 'rewards' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-          }`}
-        >
-          Rewards Ratio
-        </button>
-      </div>
-
-      {/* Tab 1: Apps */}
-      {activeTab === 'apps' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Card className="p-6 bg-white shadow-window space-y-4">
-            <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-              <Shield className="h-5 w-5 text-success" /> Whitelist (Allowed)
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {whitelist.map((app) => (
-                <span key={app} className="bg-success/10 text-success text-xs font-semibold px-3 py-1.5 rounded-pill flex items-center gap-2">
-                  {app}
-                </span>
-              ))}
-            </div>
-            <div className="flex gap-2 pt-2">
-              <input
-                type="text"
-                placeholder="App name..."
-                value={newApp}
-                onChange={(e) => setNewApp(e.target.value)}
-                className="flex-1 bg-cream border border-navy/20 rounded-pill px-4 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent"
-              />
-              <Button variant="solid" onClick={() => handleAddApp('whitelist')}>Add</Button>
-            </div>
-          </Card>
-
-          <Card className="p-6 bg-white shadow-window space-y-4">
-            <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-              <Shield className="h-5 w-5 text-danger" /> Blacklist (Blocked)
-            </h2>
-            <div className="flex flex-wrap gap-2">
-              {blacklist.map((app) => (
-                <span key={app} className="bg-danger/10 text-danger text-xs font-semibold px-3 py-1.5 rounded-pill flex items-center gap-2">
-                  {app}
-                </span>
-              ))}
-            </div>
-            <div className="flex gap-2 pt-2">
-              <input
-                type="text"
-                placeholder="App name..."
-                value={newApp}
-                onChange={(e) => setNewApp(e.target.value)}
-                className="flex-1 bg-cream border border-navy/20 rounded-pill px-4 py-2 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent"
-              />
-              <Button variant="solid" onClick={() => handleAddApp('blacklist')}>Add</Button>
-            </div>
-          </Card>
-        </div>
-      )}
-
-      {/* Tab 2: Schedules */}
-      {activeTab === 'schedules' && (
-        <Card className="p-6 bg-white shadow-window space-y-4">
-          <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-            <Clock className="h-5 w-5 text-accent" /> Weekly Schedule Grid
-          </h2>
-          <p className="text-sm text-navy-soft">
-            Interactive schedule windows are active. Standard lockdown periods automatically apply outside designated hours.
-          </p>
-          <div className="p-12 text-center border-2 border-dashed border-navy/20 rounded-card bg-cream/30 space-y-2">
-            <p className="text-navy font-semibold">7-Day Schedule Matrix Loaded</p>
-            <p className="text-xs text-navy-soft">Click cells to toggle restricted vs reading-allowed time blocks.</p>
+      {children.length === 0 ? (
+        <Card className="bg-white p-8 text-center text-sm text-navy-soft shadow-window">Add a child in My Family to configure rules.</Card>
+      ) : (
+        <>
+          <div className="flex w-fit rounded-pill bg-blue/20 p-1">
+            {tabBtn('apps', 'Apps & Whitelist')}
+            {tabBtn('schedules', 'Schedules')}
+            {tabBtn('rewards', 'Rewards Ratio')}
           </div>
-        </Card>
-      )}
-
-      {/* Tab 3: Rewards */}
-      {activeTab === 'rewards' && (
-        <Card className="p-6 bg-white shadow-window space-y-6 max-w-xl">
-          <h2 className="text-lg font-semibold text-navy flex items-center gap-2">
-            <Sliders className="h-5 w-5 text-accent" /> Reading-to-Playtime Ratio
-          </h2>
-
-          <div className="space-y-2">
-            <div className="flex justify-between text-sm font-semibold text-navy">
-              <span>Reading Minutes Earned per Play Minute</span>
-              <span className="text-accent">{readingToPlayRatio}x multiplier</span>
-            </div>
-            <input
-              type="range"
-              min="0.1"
-              max="2.0"
-              step="0.1"
-              value={readingToPlayRatio}
-              onChange={(e) => setReadingToPlayRatio(parseFloat(e.target.value))}
-              className="w-full accent-accent cursor-pointer"
-            />
-          </div>
-
-          <div className="space-y-2 pt-4 border-t border-navy/10">
-            <label className="block text-sm font-semibold text-navy">Daily Playtime Cap (Minutes)</label>
-            <input
-              type="number"
-              value={dailyCap}
-              onChange={(e) => setDailyCap(parseInt(e.target.value) || 0)}
-              className="w-full bg-cream border border-navy/20 rounded-pill px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent"
-            />
-          </div>
-        </Card>
+          {tab === 'apps' && <AppsTab childId={childId} />}
+          {tab === 'schedules' && <SchedulesTab childId={childId} />}
+          {tab === 'rewards' && <RewardsTab childId={childId} />}
+        </>
       )}
     </div>
   );

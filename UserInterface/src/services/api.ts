@@ -1,13 +1,11 @@
 import type {
-  Alert, AlertType, AgeBand, Assignment, Book, BookProgress, Child, LedgerEntry, LiveState,
+  Alert, AgeBand, Assignment, Book, BookProgress, Child, LedgerEntry, LiveState,
   Preferences, Profile, ReadingLevel, ReadingSession, RewardSettings, Role, Rule, RuleKind,
   ScheduleBlock, Stats, Wallet,
 } from '@/types/db';
 
 /**
- * The ONLY surface the UI uses to read/write data.
- * - Today: implemented by mockApi.ts (localStorage + seed data).
- * - Later:  implement the same interface in supabaseApi.ts and change one line in services/index.ts.
+ * The ONLY surface the UI uses to read/write data, implemented by supabaseApi.ts.
  *
  * Mapping hints for Supabase are noted per group.
  */
@@ -16,8 +14,6 @@ export interface GameReadApi {
   auth: {
     signUp(input: { email: string; username: string; password: string; role: Role }): Promise<Profile>;
     signIn(input: { identifier: string; password: string }): Promise<Profile>;
-    /** Prototype shortcut so reviewers can enter either role instantly. */
-    signInAsDemo(role: Role): Promise<Profile>;
     signInWithProvider(provider: 'google' | 'apple' | 'other'): Promise<Profile>;
     /** Child device pairing: accepts a 6-digit family code. */
     joinWithFamilyCode(code: string): Promise<Profile>;
@@ -34,9 +30,14 @@ export interface GameReadApi {
     remove(id: string): Promise<void>;
   };
 
-  /** `books`, `current_reads`, `book_progress`. */
+  /** `books` (the parent's uploaded library), `current_reads`, `book_progress`. */
   books: {
     list(): Promise<Book[]>;
+    /** Parse + upload a document and add it to the parent's library. */
+    add(input: { title: string; author: string; level: ReadingLevel }, file: File): Promise<Book>;
+    remove(bookId: string): Promise<void>;
+    /** Normalized reading text, for the viewer and the reader. */
+    getContent(bookId: string): Promise<string>;
     listCurrentReads(childId: string): Promise<Book[]>;
     addCurrentRead(childId: string, bookId: string): Promise<void>;
     removeCurrentRead(childId: string, bookId: string): Promise<void>;
@@ -69,8 +70,6 @@ export interface GameReadApi {
     parentOverride(childId: string): Promise<LiveState>;
     /** Dismisses the lockdown overlay on the child device. */
     clearLockdown(childId: string): Promise<LiveState>;
-    /** DEMO ONLY: stands in for the device agent detecting a blacklisted app. */
-    simulateBlockedApp(childId: string, variant?: 'blocked_app' | 'task_switch'): Promise<LiveState>;
   };
 
   /** `rules` (whitelist / blacklist). */
@@ -97,8 +96,6 @@ export interface GameReadApi {
   alerts: {
     list(childId?: string): Promise<Alert[]>;
     acknowledge(id: string): Promise<void>;
-    /** DEMO ONLY: stands in for the device agent reporting a tamper attempt. */
-    fire(childId: string, type: AlertType): Promise<Alert>;
   };
 
   /** `playtime_ledger` + derived wallet (F-07). */
@@ -125,7 +122,4 @@ export interface GameReadApi {
 
   /** Realtime hook: called when another tab/device changes data. Returns an unsubscribe function. */
   subscribe(onChange: () => void): () => void;
-
-  /** DEMO ONLY. */
-  resetDemo(): Promise<void>;
 }

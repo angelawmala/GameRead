@@ -18,7 +18,6 @@ type A = typeof api;
 // auth
 export const useSignUp = () => useApiMutation((i: Parameters<A['auth']['signUp']>[0]) => api.auth.signUp(i));
 export const useSignIn = () => useApiMutation((i: Parameters<A['auth']['signIn']>[0]) => api.auth.signIn(i));
-export const useDemoSignIn = () => useApiMutation((role: 'parent' | 'child') => api.auth.signInAsDemo(role));
 export const useProviderSignIn = () => useApiMutation((p: 'google' | 'apple' | 'other') => api.auth.signInWithProvider(p));
 export const useJoinWithCode = () => useApiMutation((code: string) => api.auth.joinWithFamilyCode(code));
 export const useSignOut = () => useApiMutation(() => api.auth.signOut());
@@ -28,6 +27,8 @@ export const useAddChild = () => useApiMutation((i: Parameters<A['children']['ad
 export const useRemoveChild = () => useApiMutation((id: string) => api.children.remove(id));
 
 // books / assignments
+export const useAddBook = () => useApiMutation((v: { input: Parameters<A['books']['add']>[0]; file: File }) => api.books.add(v.input, v.file));
+export const useRemoveBook = () => useApiMutation((id: string) => api.books.remove(id));
 export const useAddCurrentRead = () => useApiMutation((v: { childId: string; bookId: string }) => api.books.addCurrentRead(v.childId, v.bookId));
 export const useCreateAssignment = () => useApiMutation((i: Parameters<A['assignments']['create']>[0]) => api.assignments.create(i));
 export const useUpdateAssignment = () => useApiMutation((v: { id: string; patch: Parameters<A['assignments']['update']>[1] }) => api.assignments.update(v.id, v.patch));
@@ -40,7 +41,6 @@ export const useResumeSession = () => useApiMutation((id: string) => api.session
 export const useEndSession = () => useApiMutation((v: { sessionId: string; endedBy: 'child' | 'parent' }) => api.sessions.end(v.sessionId, v.endedBy));
 export const useParentOverride = () => useApiMutation((childId: string) => api.sessions.parentOverride(childId));
 export const useClearLockdown = () => useApiMutation((childId: string) => api.sessions.clearLockdown(childId));
-export const useSimulateBlockedApp = () => useApiMutation((v: { childId: string; variant?: 'blocked_app' | 'task_switch' }) => api.sessions.simulateBlockedApp(v.childId, v.variant));
 
 /** Progress pings are frequent and must not refetch everything, so this one invalidates nothing. */
 export const useRecordProgress = () =>
@@ -60,9 +60,7 @@ export const useSaveSchedule = () => useApiMutation((v: { childId: string; block
 
 // alerts / playtime / prefs / demo
 export const useAcknowledgeAlert = () => useApiMutation((id: string) => api.alerts.acknowledge(id));
-export const useFireAlert = () => useApiMutation((v: { childId: string; type: Parameters<A['alerts']['fire']>[1] }) => api.alerts.fire(v.childId, v.type));
 export const useSpendPlaytime = () => useApiMutation((v: { childId: string; minutes: number }) => api.playtime.spend(v.childId, v.minutes));
 export const useStartPlay = () => useApiMutation((v: { childId: string; minutes: number }) => api.playtime.startPlay(v.childId, v.minutes));
 export const useEndPlay = () => useApiMutation((childId: string) => api.playtime.endPlay(childId));
 export const useSavePreferences = () => useApiMutation((p: Parameters<A['preferences']['save']>[0]) => api.preferences.save(p));
-export const useResetDemo = () => useApiMutation(() => api.resetDemo());

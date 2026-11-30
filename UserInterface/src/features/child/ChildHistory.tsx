@@ -5,14 +5,13 @@ import { Button, Card, DataState, Duration, Meter, Modal, StatTile, TabPanel, Ta
 import { useActiveChild } from '@/hooks/useActiveChild';
 import { useBooks, useLiveState, useRewardSettings, useSessions, useStats, useWallet } from '@/hooks/queries';
 import { useEndPlay, useStartPlay } from '@/hooks/mutations';
-import { getDemoSpeed } from '@/lib/demo';
 import { formatDate, formatDuration, splitMinutes } from '@/lib/format';
 
 function PlayCountdown({ minutes, onDone }: { minutes: number; onDone: () => void }) {
   const [left, setLeft] = useState(minutes * 60);
   const done = useRef(false);
   useEffect(() => {
-    const id = setInterval(() => setLeft((l) => Math.max(0, l - getDemoSpeed())), 1000);
+    const id = setInterval(() => setLeft((l) => Math.max(0, l - 1)), 1000);
     return () => clearInterval(id);
   }, []);
   useEffect(() => { if (left <= 0 && !done.current) { done.current = true; onDone(); } }, [left, onDone]);

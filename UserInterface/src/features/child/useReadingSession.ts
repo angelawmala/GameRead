@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useBookProgress, useLiveState, useSessions } from '@/hooks/queries';
 import { useEndSession, usePauseSession, useRecordProgress, useResumeSession } from '@/hooks/mutations';
-import { getDemoSpeed } from '@/lib/demo';
 import type { ReadingSession } from '@/types/db';
 
 export const IDLE_MS = 60_000;
@@ -70,7 +69,7 @@ export function useReadingSession(childId: string | undefined, bookId: string | 
     if (!running) return;
     const id = setInterval(() => {
       if (Date.now() - lastActivity.current > IDLE_MS) { setIdle(true); return; }
-      setScaledSeconds((s) => { const n = s + getDemoSpeed(); latest.current.seconds = n; return n; });
+      setScaledSeconds((s) => { const n = s + 1; latest.current.seconds = n; return n; });
     }, 1000);
     return () => clearInterval(id);
   }, [running]);

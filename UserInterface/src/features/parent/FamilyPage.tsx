@@ -1,131 +1,131 @@
-import { useState } from 'react';
-import { Card, Button, StatusChip, useToast } from '@/components/ui';
-import { useChildren } from '@/hooks/queries';
-import { UserPlus, Shield, Trash2 } from 'lucide-react';
+import { useState, type FormEvent } from 'react';
+import { UserPlus, Trash2 } from 'lucide-react';
+import { Card, Button, Input, Select, Modal, ConfirmDialog, StatusChip, DataState, useToast } from '@/components/ui';
+import { useChildren, useLiveState, useWallet } from '@/hooks/queries';
+import { useAddChild, useRemoveChild } from '@/hooks/mutations';
+import type { AgeBand, Child, ReadingLevel } from '@/types/db';
+
+const AGE_BANDS = [
+  { value: '4-6', label: '4–6' }, { value: '7-9', label: '7–9' },
+  { value: '10-12', label: '10–12' }, { value: '13-17', label: '13–17' },
+];
+const LEVELS = [
+  { value: 'Beginner', label: 'Beginner' },
+  { value: 'Intermediate', label: 'Intermediate' },
+  { value: 'Advanced', label: 'Advanced' },
+];
+
+function ChildCard({ child, onRemove }: { child: Child; onRemove: () => void }) {
+  const { data: live } = useLiveState(child.id);
+  const { data: wallet } = useWallet(child.id);
+  return (
+    <Card className="space-y-4 bg-white p-6 shadow-window">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-3">
+          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue/20 text-lg font-bold text-navy">
+            {child.name.substring(0, 2).toUpperCase()}
+          </div>
+          <div>
+            <h2 className="text-lg font-semibold text-navy">{child.name}</h2>
+            <p className="text-xs text-navy-soft">Reading level: {child.reading_level}</p>
+          </div>
+        </div>
+        <StatusChip status={live?.status} />
+      </div>
+
+      <div className="space-y-2 rounded-card border border-navy/10 bg-cream/50 p-4 text-sm">
+        <div className="flex justify-between">
+          <span className="text-navy-soft">Pairing code</span>
+          <span className="font-mono text-base font-bold tracking-widest text-navy">{child.family_code}</span>
+        </div>
+        <div className="flex justify-between">
+          <span className="text-navy-soft">Play balance</span>
+          <span className="font-semibold text-navy">{wallet?.balance_minutes ?? 0} mins</span>
+        </div>
+      </div>
+
+      <div className="flex items-center justify-end border-t border-navy/10 pt-2">
+        <Button variant="ghost" className="h-9 text-xs text-danger" onClick={onRemove} aria-label={`Remove ${child.name}`}>
+          <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove
+        </Button>
+      </div>
+    </Card>
+  );
+}
 
 export function FamilyPage() {
   const toast = useToast();
-  const { data: children = [] } = useChildren();
-  const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-  const [newChildName, setNewChildName] = useState('');
+  const { data: children = [], isLoading, isError, error } = useChildren();
+  const addChild = useAddChild();
+  const removeChild = useRemoveChild();
 
-  const handleAddChild = (e: React.FormEvent) => {
+  const [open, setOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [ageBand, setAgeBand] = useState<AgeBand>('7-9');
+  const [level, setLevel] = useState<ReadingLevel>('Beginner');
+  const [formError, setFormError] = useState('');
+  const [removeId, setRemoveId] = useState<string | null>(null);
+
+  const submit = (e: FormEvent): void => {
     e.preventDefault();
-    if (!newChildName.trim()) return;
-    toast.success(`Successfully added ${newChildName}! Pair code generated.`);
-    setNewChildName('');
-    setIsAddModalOpen(false);
+    setFormError('');
+    if (!name.trim()) { setFormError("Enter the child's name."); return; }
+    addChild.mutate(
+      { name: name.trim(), age_band: ageBand, reading_level: level },
+      {
+        onSuccess: () => { toast.success('Child added — a pairing code was generated.'); setName(''); setOpen(false); },
+        onError: (err) => setFormError(err.message),
+      },
+    );
+  };
+
+  const confirmRemove = (): void => {
+    if (!removeId) return;
+    removeChild.mutate(removeId, {
+      onSuccess: () => { toast.success('Child removed.'); setRemoveId(null); },
+      onError: (err) => { toast.error(err.message); setRemoveId(null); },
+    });
   };
 
   return (
     <div className="space-y-6">
-      {/* Header & Add Child Button */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 bg-white p-6 rounded-card shadow-window">
+      <div className="flex flex-col gap-4 rounded-card bg-white p-6 shadow-window sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-navy">My Family</h1>
-          <p className="text-sm text-navy-soft">Manage connected child profiles, devices, and session controls.</p>
+          <p className="text-sm text-navy-soft">Add child profiles and share their 6-digit pairing code with their device.</p>
         </div>
-        <Button
-          variant="primary"
-          className="text-xs h-10"
-          onClick={() => setIsAddModalOpen(true)}
-        >
-          <UserPlus className="h-4 w-4 mr-2" /> Add Child Profile
+        <Button variant="primary" className="h-10 text-xs" onClick={() => { setName(''); setFormError(''); setOpen(true); }}>
+          <UserPlus className="mr-2 h-4 w-4" /> Add Child
         </Button>
       </div>
 
-      {/* Children List */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {children.length === 0 ? (
-          <Card className="p-8 bg-white shadow-window col-span-full text-center space-y-3">
-            <p className="text-navy-soft text-sm">No child profiles found in your family group yet.</p>
-            <Button variant="primary" onClick={() => setIsAddModalOpen(true)}>
-              Add Your First Child
-            </Button>
-          </Card>
-        ) : (
-          children.map((child: any) => (
-            <Card key={child.id} className="p-6 bg-white shadow-window space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-3">
-                  <div className="h-12 w-12 rounded-full bg-blue/20 flex items-center justify-center font-bold text-navy text-lg">
-                    {child.name.substring(0, 2).toUpperCase()}
-                  </div>
-                  <div>
-                    <h2 className="font-semibold text-navy text-lg">{child.name}</h2>
-                    <p className="text-xs text-navy-soft">Reading Level: {child.reading_level || 'Standard'}</p>
-                  </div>
-                </div>
-                <StatusChip status={(child.status || 'online') as any} />
-              </div>
-
-              <div className="bg-cream/50 p-4 rounded-card border border-navy/10 space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span className="text-navy-soft">Pairing Code:</span>
-                  <span className="font-mono font-bold text-navy">482910</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-navy-soft">Today's Read Time:</span>
-                  <span className="font-semibold text-navy">35 mins</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-navy/10">
-                <Button
-                  variant="solid"
-                  className="text-xs h-9"
-                  onClick={() => toast.success(`Session paused for ${child.name}`)}
-                >
-                  <Shield className="h-3.5 w-3.5 mr-1.5" /> Pause Session
-                </Button>
-                <Button
-                  variant="solid"
-                  className="text-xs h-9 text-danger hover:bg-danger/10"
-                  onClick={() => toast.error(`Remove flow initiated for ${child.name}`)}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </Button>
-              </div>
-            </Card>
-          ))
-        )}
-      </div>
-
-      {/* Add Child Modal */}
-      {isAddModalOpen && (
-        <div className="fixed inset-0 bg-navy/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <Card className="p-6 bg-white shadow-window w-full max-w-md space-y-4">
-            <h2 className="text-xl font-semibold text-navy">Add Child Profile</h2>
-            <p className="text-xs text-navy-soft">Enter your child's name to generate a 6-digit family pairing code.</p>
-
-            <form onSubmit={handleAddChild} className="space-y-4">
-              <div>
-                <label className="block text-xs font-semibold uppercase text-navy mb-1">Child Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Leo"
-                  value={newChildName}
-                  onChange={(e) => setNewChildName(e.target.value)}
-                  className="w-full bg-cream border border-navy/20 rounded-pill px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="solid"
-                  onClick={() => setIsAddModalOpen(false)}
-                >
-                  Cancel
-                </Button>
-                <Button type="submit" variant="primary">
-                  Generate Code
-                </Button>
-              </div>
-            </form>
-          </Card>
+      <DataState
+        isLoading={isLoading} error={isError ? error : undefined} isEmpty={children.length === 0}
+        emptyMessage="No children yet. Add your first child to get a pairing code."
+      >
+        <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          {children.map((c) => <ChildCard key={c.id} child={c} onRemove={() => setRemoveId(c.id)} />)}
         </div>
-      )}
+      </DataState>
+
+      <Modal open={open} onClose={() => setOpen(false)} title="Add Child Profile" size="md">
+        <form onSubmit={submit} className="space-y-4">
+          <Input label="Child name" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Leo" />
+          <Select label="Age band" options={AGE_BANDS} value={ageBand} onChange={(e) => setAgeBand(e.target.value as AgeBand)} />
+          <Select label="Reading level" options={LEVELS} value={level} onChange={(e) => setLevel(e.target.value as ReadingLevel)} />
+          {formError && <p className="text-sm font-medium text-danger" role="alert">{formError}</p>}
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="ghost" type="button" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="primary" type="submit" loading={addChild.isPending}>Generate Code</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <ConfirmDialog
+        open={!!removeId} title="Remove child?" message="This deletes the child profile and all of their data."
+        confirmLabel="Remove" danger loading={removeChild.isPending}
+        onConfirm={confirmRemove} onCancel={() => setRemoveId(null)}
+      />
     </div>
   );
 }
