@@ -57,6 +57,7 @@ export const useUpdateRule = () => useApiMutation((v: { id: string; patch: Param
 export const useRemoveRule = () => useApiMutation((id: string) => api.rules.remove(id));
 export const useSaveRewards = () => useApiMutation((s: Parameters<A['rewards']['save']>[0]) => api.rewards.save(s));
 export const useSaveSchedule = () => useApiMutation((v: { childId: string; blocks: Parameters<A['schedule']['save']>[1] }) => api.schedule.save(v.childId, v.blocks));
+export const useSetExitPin = () => useApiMutation((v: { childId: string; pin: string }) => api.exitPin.set(v.childId, v.pin));
 
 // alerts / playtime / prefs / demo
 export const useAcknowledgeAlert = () => useApiMutation((id: string) => api.alerts.acknowledge(id));

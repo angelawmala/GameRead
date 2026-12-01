@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
-import { Sliders, Clock, Shield, Check, Plus, Trash2 } from 'lucide-react';
+import { Sliders, Clock, Shield, Check, Plus, Trash2, Timer, KeyRound } from 'lucide-react';
 import { Card, Button, Input, Select, useToast } from '@/components/ui';
 import { useActiveChild } from '@/hooks/useActiveChild';
-import { useRules, useSchedule, useRewardSettings } from '@/hooks/queries';
-import { useAddRule, useRemoveRule, useSaveSchedule, useSaveRewards } from '@/hooks/mutations';
+import { useRules, useSchedule, useRewardSettings, useExitPinSet } from '@/hooks/queries';
+import { useAddRule, useRemoveRule, useSaveSchedule, useSaveRewards, useSetExitPin } from '@/hooks/mutations';
 import type { RuleKind, ScheduleKind } from '@/types/db';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -59,6 +59,86 @@ function AppsTab({ childId }: { childId: string | undefined }) {
   );
 }
 
+// Minimum daily reading the child must complete before the client stops its
+// countdown. Stored in reward_settings.required_minutes (also the reward
+// threshold R), so we preserve the other reward fields when saving.
+function MinReadingCard({ childId }: { childId: string | undefined }) {
+  const toast = useToast();
+  const { data: settings } = useRewardSettings(childId);
+  const save = useSaveRewards();
+  const [hours, setHours] = useState(0);
+  const [mins, setMins] = useState(20);
+
+  useEffect(() => {
+    if (settings) { setHours(Math.floor(settings.required_minutes / 60)); setMins(settings.required_minutes % 60); }
+  }, [settings]);
+
+  const onSave = (): void => {
+    if (!childId || !settings) return;
+    const required_minutes = Math.max(0, hours * 60 + mins);
+    save.mutate({ ...settings, child_id: childId, required_minutes }, {
+      onSuccess: () => toast.success('Minimum reading time saved.'),
+      onError: (e) => toast.error(e.message),
+    });
+  };
+
+  const clamp = (raw: string, max: number): number => Math.min(max, Math.max(0, parseInt(raw) || 0));
+
+  return (
+    <Card className="space-y-4 bg-white p-6 shadow-window">
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Timer className="h-5 w-5 text-accent" /> Minimum Daily Reading</h2>
+      <p className="text-sm text-navy-soft">Set how long this child must read each day. Their app counts down against this and only closes — or offers bonus time — once they meet it.</p>
+      <div className="flex items-end gap-3">
+        <div className="w-28">
+          <label className="block text-sm font-semibold text-navy">Hours</label>
+          <input type="number" min={0} max={12} value={hours} onChange={(e) => setHours(clamp(e.target.value, 12))}
+            className="w-full rounded-pill border border-navy/20 bg-cream px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent" />
+        </div>
+        <div className="w-28">
+          <label className="block text-sm font-semibold text-navy">Minutes</label>
+          <input type="number" min={0} max={59} value={mins} onChange={(e) => setMins(clamp(e.target.value, 59))}
+            className="w-full rounded-pill border border-navy/20 bg-cream px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent" />
+        </div>
+        <Button variant="primary" className="h-11" onClick={onSave} loading={save.isPending} disabled={!childId || !settings}><Check className="mr-1 h-4 w-4" /> Save</Button>
+      </div>
+    </Card>
+  );
+}
+
+// Emergency-exit PIN for the child client. Write-only: we can set it and see
+// whether one exists, but the hash never comes back to the browser.
+function ExitPinCard({ childId }: { childId: string | undefined }) {
+  const toast = useToast();
+  const { data: isSet } = useExitPinSet(childId);
+  const setExitPin = useSetExitPin();
+  const [pin, setPin] = useState('');
+  const [confirm, setConfirm] = useState('');
+
+  const onSave = (): void => {
+    if (!childId) return;
+    if (!/^\d{4,8}$/.test(pin)) { toast.error('PIN must be 4–8 digits.'); return; }
+    if (pin !== confirm) { toast.error('PINs do not match.'); return; }
+    setExitPin.mutate({ childId, pin }, {
+      onSuccess: () => { toast.success('Emergency PIN saved.'); setPin(''); setConfirm(''); },
+      onError: (e) => toast.error(e.message),
+    });
+  };
+
+  return (
+    <Card className="space-y-4 bg-white p-6 shadow-window">
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><KeyRound className="h-5 w-5 text-accent" /> Emergency Exit PIN</h2>
+      <p className="text-sm text-navy-soft">
+        {isSet ? 'A PIN is set. Enter a new one below to replace it.' : 'No PIN yet — set one so you can close the child app early.'} Type this PIN into the child app to exit before reading time is up. You won’t see it again after you save.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="w-40"><Input label="New PIN" type="password" inputMode="numeric" maxLength={8} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="4–8 digits" /></div>
+        <div className="w-40"><Input label="Confirm PIN" type="password" inputMode="numeric" maxLength={8} value={confirm} onChange={(e) => setConfirm(e.target.value)} placeholder="Repeat" /></div>
+        <Button variant="primary" className="h-11" onClick={onSave} loading={setExitPin.isPending} disabled={!childId}><Check className="mr-1 h-4 w-4" /> {isSet ? 'Replace PIN' : 'Set PIN'}</Button>
+      </div>
+    </Card>
+  );
+}
+
 function SchedulesTab({ childId }: { childId: string | undefined }) {
   const toast = useToast();
   const { data: blocks = [] } = useSchedule(childId);
@@ -96,7 +176,9 @@ function SchedulesTab({ childId }: { childId: string | undefined }) {
     kind === 'reading' ? 'bg-success/70' : kind === 'lockdown' ? 'bg-danger/70' : 'bg-cream hover:bg-blue/20';
 
   return (
-    <Card className="space-y-4 bg-white p-6 shadow-window">
+    <div className="space-y-6">
+      <MinReadingCard childId={childId} />
+      <Card className="space-y-4 bg-white p-6 shadow-window">
       <div className="flex items-center justify-between">
         <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Clock className="h-5 w-5 text-accent" /> Weekly Schedule</h2>
         <Button variant="primary" className="h-9 text-xs" onClick={onSave} loading={save.isPending} disabled={!childId}><Check className="mr-1 h-4 w-4" /> Save</Button>
@@ -124,7 +206,9 @@ function SchedulesTab({ childId }: { childId: string | undefined }) {
           ))}
         </div>
       </div>
-    </Card>
+      </Card>
+      <ExitPinCard childId={childId} />
+    </div>
   );
 }
 
@@ -141,7 +225,7 @@ function RewardsTab({ childId }: { childId: string | undefined }) {
 
   const onSave = (): void => {
     if (!childId) return;
-    save.mutate({ child_id: childId, ratio, daily_cap_minutes: cap }, {
+    save.mutate({ child_id: childId, ratio, daily_cap_minutes: cap, required_minutes: settings?.required_minutes ?? 20 }, {
       onSuccess: () => toast.success('Rewards saved.'),
       onError: (e) => toast.error(e.message),
     });

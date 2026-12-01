@@ -80,10 +80,17 @@ export interface GameReadApi {
     remove(id: string): Promise<void>;
   };
 
-  /** `reward_settings` (ratio + cap). */
+  /** `reward_settings` (ratio + cap + required reading minutes). */
   rewards: {
     get(childId: string): Promise<RewardSettings>;
     save(settings: RewardSettings): Promise<RewardSettings>;
+  };
+
+  /** Emergency-exit PIN for the child client. The hash is write-only: parents
+   *  can set it and check whether one exists, but never read it back. */
+  exitPin: {
+    isSet(childId: string): Promise<boolean>;
+    set(childId: string, pin: string): Promise<void>;
   };
 
   /** `schedule_blocks`. */

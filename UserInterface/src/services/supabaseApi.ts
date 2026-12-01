@@ -346,6 +346,18 @@ export const supabaseApi: GameReadApi = {
     },
   },
 
+  exitPin: {
+    async isSet(childId) {
+      const { data, error } = await supabase.rpc('exit_pin_is_set', { p_child: childId });
+      fail(error);
+      return Boolean(data);
+    },
+    async set(childId, pin) {
+      const { error } = await supabase.rpc('set_exit_pin', { p_child: childId, p_pin: pin });
+      fail(error);
+    },
+  },
+
   schedule: {
     async get(childId) {
       const { data, error } = await supabase.from('schedule_blocks').select('*').eq('child_id', childId);

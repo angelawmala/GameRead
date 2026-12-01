@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Emergency exit</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 1.4rem; color: #28253d; }
+      h1 { font-size: 1.15rem; margin: 0 0 0.3rem; }
+      p { color: #6b6880; font-size: 0.9rem; margin-top: 0; }
+      input { padding: 0.55rem 0.7rem; font-size: 1.2rem; letter-spacing: 0.2rem;
+              width: 100%; box-sizing: border-box; border: 1px solid #bbb; border-radius: 8px; }
+      .row { display: flex; gap: 0.5rem; margin-top: 0.9rem; }
+      button { flex: 1; padding: 0.6rem 1rem; font-size: 1rem; cursor: pointer; border-radius: 8px; }
+      #exit-btn { background: #4c3fd6; color: #fff; border: none; }
+      #cancel-btn { background: #eee; border: 1px solid #ccc; }
+      #msg { color: #a12; font-weight: 600; min-height: 1.4rem; margin-top: 0.8rem; }
+    </style>
+  </head>
+  <body>
+    <h1>Emergency exit</h1>
+    <p>Enter the parent PIN to close GameRead now.</p>
+    <input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="Parent PIN" autofocus />
+    <div class="row">
+      <button id="exit-btn">Exit app</button>
+      <button id="cancel-btn">Cancel</button>
+    </div>
+    <div id="msg"></div>
+    <script src="./dist/emergency.js"></script>
+  </body>
+</html>

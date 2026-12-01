@@ -432,9 +432,9 @@ export type Database = {
         ]
       }
       reward_settings: {
-        Row: { child_id: string; daily_cap_minutes: number; ratio: number }
-        Insert: { child_id: string; daily_cap_minutes?: number; ratio?: number }
-        Update: { child_id?: string; daily_cap_minutes?: number; ratio?: number }
+        Row: { child_id: string; daily_cap_minutes: number; ratio: number; required_minutes: number }
+        Insert: { child_id: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
+        Update: { child_id?: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
         Relationships: [
           {
             foreignKeyName: "reward_settings_child_id_fkey"
@@ -488,6 +488,9 @@ export type Database = {
         Returns: Database["public"]["Tables"]["profiles"]["Row"]
       }
       email_for_identifier: { Args: { p_identifier: string }; Returns: string }
+      set_exit_pin: { Args: { p_child: string; p_pin: string }; Returns: undefined }
+      exit_pin_is_set: { Args: { p_child: string }; Returns: boolean }
+      verify_exit_pin: { Args: { p_child: string; p_pin: string }; Returns: Json }
       get_wallet: {
         Args: { p_child: string }
         Returns: {

@@ -7,10 +7,21 @@
       body { font-family: system-ui, sans-serif; margin: 2rem; color: #28253d; }
       h1 { font-size: 1.4rem; }
       h2 { font-size: 1.1rem; }
-      input { padding: 0.55rem 0.8rem; font-size: 1.4rem; letter-spacing: 0.3rem; width: 9rem; text-align: center; border: 1px solid #bbb; border-radius: 8px; }
+      input { padding: 0.5rem 0.7rem; font-size: 1.1rem; border: 1px solid #bbb; border-radius: 8px; }
+      #code { font-size: 1.4rem; letter-spacing: 0.3rem; width: 9rem; text-align: center; }
       button { padding: 0.6rem 1rem; margin-right: 0.5rem; margin-top: 0.5rem; font-size: 1rem; cursor: pointer; border-radius: 8px; }
       pre { margin-top: 1rem; background: #f3f3f3; padding: 1rem; border-radius: 8px; white-space: pre-wrap; }
       section { margin-top: 1rem; }
+      #timer { font-size: 1.6rem; font-weight: 600; margin: 0.5rem 0 0.2rem; }
+      #bonus { color: #1b7f4b; font-weight: 600; }
+      .clock-area { margin-top: 1rem; padding: 1rem; background: #f6f5ff; border-radius: 10px; }
+      .hint { color: #6b6880; font-size: 0.9rem; margin-top: 1rem; }
+      .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+               align-items: center; justify-content: center; }
+      .modal-card { background: #fff; padding: 1.5rem 1.8rem; border-radius: 14px; max-width: 24rem; text-align: center; }
+      .modal-card h2 { margin-top: 0; }
+      #continue-btn { background: #4c3fd6; color: #fff; border: none; }
+      #leave-btn { background: #eee; border: 1px solid #ccc; }
     </style>
   </head>
   <body>
@@ -27,9 +38,27 @@
       <h2>Paired</h2>
       <p id="child-info"></p>
       <p id="data-summary"></p>
+
+      <div class="clock-area">
+        <div id="timer">Reading time left: —</div>
+        <div id="bonus"></div>
+      </div>
+
+      <p class="hint">The app closes on its own when reading time ends. A parent can exit early with the <strong>✕</strong> button, which asks for the emergency PIN.</p>
+
       <button id="verify">Run security check (try to edit parent settings)</button>
       <button id="signout">Unpair / sign out</button>
     </section>
+
+    <!-- Shown by the main process when the reading quota is reached. -->
+    <div id="timeup-modal" class="modal">
+      <div class="modal-card">
+        <h2>Reading time complete 🎉</h2>
+        <p>Great job! Keep reading to earn bonus screen time, or finish for now.</p>
+        <button id="continue-btn">Keep reading (earn bonus)</button>
+        <button id="leave-btn">Finish &amp; close</button>
+      </div>
+    </div>
 
     <pre id="status">Loading…</pre>
     <script src="./dist/renderer.js"></script>

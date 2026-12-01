@@ -1,12 +1,12 @@
-import { app, BrowserWindow, ipcMain } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification } from 'electron';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { supabase } from './supabaseClient';
 
 /**
- * Step 2 harness. Process detection and closing happen ONLY in the main process,
- * using the built-in Windows `tasklist` / `taskkill` commands. The renderer reaches
- * them through a narrow, context-isolated IPC bridge (see preload.ts).
+ * Main process. All system access (process control, Supabase tokens, the
+ * authoritative reading clock) lives here; the renderer reaches a narrow,
+ * context-isolated bridge (see preload.ts) and never touches Node or tokens.
  *
  * Safety: closing is restricted to the approved test apps (Notepad / Calculator).
  * It will never touch Windows system processes, this app, or developer tools.
@@ -32,6 +32,10 @@ function closeImage(image: string): Promise<{ ok: boolean; output: string }> {
   });
 }
 
+let mainWindow: BrowserWindow | null = null;
+let emergencyWin: BrowserWindow | null = null;
+let allowQuit = false;
+
 function createWindow(): void {
   const win = new BrowserWindow({
     width: 880,
@@ -42,7 +46,46 @@ function createWindow(): void {
       nodeIntegration: false,
     },
   });
+  mainWindow = win;
+  win.on('closed', () => { mainWindow = null; });
+  // Clicking the window's X does not quit; it opens the parent emergency-exit prompt.
+  win.on('close', (e) => {
+    if (allowQuit) return;
+    e.preventDefault();
+    openEmergencyWindow();
+  });
   void win.loadFile(join(__dirname, '..', 'index.html'));
+}
+
+// A small modal window that only accepts the parent emergency PIN.
+function openEmergencyWindow(): void {
+  if (emergencyWin) { emergencyWin.focus(); return; }
+  const w = new BrowserWindow({
+    width: 380,
+    height: 320,
+    parent: mainWindow ?? undefined,
+    modal: true,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    webPreferences: {
+      preload: join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+    },
+  });
+  emergencyWin = w;
+  w.setMenuBarVisibility(false);
+  w.on('closed', () => { emergencyWin = null; });
+  void w.loadFile(join(__dirname, '..', 'emergency.html'));
+}
+
+function send(channel: string, payload: unknown): void {
+  mainWindow?.webContents.send(channel, payload);
+}
+
+function notify(title: string, body: string): void {
+  if (Notification.isSupported()) new Notification({ title, body }).show();
 }
 
 ipcMain.handle('process:detect', (_event, image: string) => isRunning(String(image).toLowerCase()));
@@ -104,9 +147,127 @@ ipcMain.handle('verify:parentEditBlocked', async (_event, childId: string) => {
 });
 
 ipcMain.handle('pair:signOut', async () => {
+  stopTimer();
   await supabase.auth.signOut();
   return { ok: true };
 });
+
+// ----- Required reading time + time-driven exit (default exit path) -----
+//
+// The authoritative clock lives in the main process so the renderer cannot
+// fast-forward it. For now it ticks on wall-clock time; once the reading
+// window exists it will tick only while the child is actively reading.
+interface Countdown {
+  childId: string;
+  remaining: number;          // seconds left until the reading quota is met
+  extra: number;              // bonus seconds read past the quota
+  phase: 'reading' | 'overtime';
+  timer: NodeJS.Timeout;
+  notified5: boolean;
+  notified1: boolean;
+}
+let countdown: Countdown | null = null;
+
+function stopTimer(): void {
+  if (countdown) { clearInterval(countdown.timer); countdown = null; }
+}
+
+async function getRequiredMinutes(childId: string): Promise<number> {
+  const { data } = await supabase
+    .from('reward_settings').select('required_minutes').eq('child_id', childId).maybeSingle();
+  const m = (data as { required_minutes: number } | null)?.required_minutes;
+  return typeof m === 'number' ? m : 20;
+}
+
+function tick(): void {
+  if (!countdown) return;
+  if (countdown.phase === 'reading') {
+    countdown.remaining -= 1;
+    if (!countdown.notified5 && countdown.remaining === 300) {
+      countdown.notified5 = true;
+      notify('GameRead', '5 minutes of reading time left.');
+    }
+    if (!countdown.notified1 && countdown.remaining === 60) {
+      countdown.notified1 = true;
+      notify('GameRead', '1 minute of reading time left.');
+    }
+    if (countdown.remaining <= 0) {
+      countdown.remaining = 0;
+      reachedQuota();
+      return;
+    }
+  } else {
+    countdown.extra += 1;
+  }
+  send('timer:tick', { remaining: countdown.remaining, extra: countdown.extra, phase: countdown.phase });
+}
+
+function reachedQuota(): void {
+  if (!countdown) return;
+  // Pause at the quota and ask the child what to do next.
+  clearInterval(countdown.timer);
+  notify('GameRead', 'Reading time complete. Leave or keep reading for bonus time?');
+  send('timer:timeUp', { extra: countdown.extra });
+}
+
+ipcMain.handle('timer:start', async (_event, childId: string) => {
+  if (countdown) return { ok: true, resumed: true };
+  const minutes = await getRequiredMinutes(String(childId));
+  const remaining = Math.max(0, Math.round(minutes * 60));
+  const timer = setInterval(tick, 1000);
+  countdown = {
+    childId: String(childId),
+    remaining,
+    extra: 0,
+    phase: 'reading',
+    timer,
+    notified5: remaining <= 300,
+    notified1: remaining <= 60,
+  };
+  send('timer:tick', { remaining, extra: 0, phase: 'reading' });
+  if (remaining <= 0) reachedQuota();
+  return { ok: true, requiredMinutes: minutes };
+});
+
+ipcMain.handle('timer:continue', () => {
+  if (!countdown || countdown.phase === 'overtime') return { ok: false };
+  countdown.phase = 'overtime';
+  countdown.timer = setInterval(tick, 1000);
+  send('timer:tick', { remaining: 0, extra: countdown.extra, phase: 'overtime' });
+  return { ok: true };
+});
+
+ipcMain.handle('timer:leave', () => {
+  stopTimer();
+  allowQuit = true;
+  app.quit();
+  return { ok: true };
+});
+
+// ----- Emergency exit: a parent PIN, verified server-side -----
+// The hash never reaches this client; verify_exit_pin enforces the 5-try lockout.
+ipcMain.handle('exit:emergency', async (_event, childId: string, pin: string) => {
+  const { data, error } = await supabase.rpc('verify_exit_pin', {
+    p_child: String(childId),
+    p_pin: String(pin),
+  });
+  if (error) return { ok: false, error: error.message };
+  const res = data as { ok: boolean; locked: boolean; locked_until?: string; attempts_left?: number };
+  if (res.ok) {
+    stopTimer();
+    allowQuit = true;
+    app.quit();
+  }
+  return res;
+});
+
+// Parent dismissed the emergency prompt (X stays open; reading continues).
+ipcMain.handle('emergency:cancel', () => {
+  emergencyWin?.close();
+  return { ok: true };
+});
+
+app.setAppUserModelId('com.gameread.child');
 
 void app.whenReady().then(createWindow);
 

@@ -18,6 +18,7 @@ export const keys = {
   live: (childId: string) => ['live', childId] as const,
   rules: (childId: string) => ['rules', childId] as const,
   rewards: (childId: string) => ['rewards', childId] as const,
+  exitPin: (childId: string) => ['exitPin', childId] as const,
   schedule: (childId: string) => ['schedule', childId] as const,
   alerts: (childId?: string) => ['alerts', childId ?? 'all'] as const,
   ledger: (childId: string) => ['ledger', childId] as const,
@@ -47,6 +48,8 @@ export const useRules = (childId: string | undefined) =>
   useQuery({ queryKey: keys.rules(childId ?? ''), queryFn: () => api.rules.list(childId!), enabled: !!childId });
 export const useRewardSettings = (childId: string | undefined) =>
   useQuery({ queryKey: keys.rewards(childId ?? ''), queryFn: () => api.rewards.get(childId!), enabled: !!childId });
+export const useExitPinSet = (childId: string | undefined) =>
+  useQuery({ queryKey: keys.exitPin(childId ?? ''), queryFn: () => api.exitPin.isSet(childId!), enabled: !!childId });
 export const useSchedule = (childId: string | undefined) =>
   useQuery({ queryKey: keys.schedule(childId ?? ''), queryFn: () => api.schedule.get(childId!), enabled: !!childId });
 export const useAlerts = (childId?: string) =>

@@ -97,6 +97,9 @@ export interface RewardSettings {
   /** Play minutes earned per verified reading minute. */
   ratio: number;
   daily_cap_minutes: number;
+  /** Minimum daily reading the child must complete (minutes). The child client
+   *  counts down against this; it is also the reward threshold R. */
+  required_minutes: number;
 }
 
 export type ScheduleKind = 'reading' | 'lockdown';

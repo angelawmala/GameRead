@@ -12,4 +12,17 @@ contextBridge.exposeInMainWorld('child', {
   summary: (childId: string) => ipcRenderer.invoke('data:summary', childId),
   verifyParentEditBlocked: (childId: string) => ipcRenderer.invoke('verify:parentEditBlocked', childId),
   signOut: () => ipcRenderer.invoke('pair:signOut'),
+
+  // Time-driven exit (default). The clock runs in the main process.
+  startTimer: (childId: string) => ipcRenderer.invoke('timer:start', childId),
+  continueReading: () => ipcRenderer.invoke('timer:continue'),
+  leave: () => ipcRenderer.invoke('timer:leave'),
+  onTick: (cb: (d: { remaining: number; extra: number; phase: string }) => void) =>
+    ipcRenderer.on('timer:tick', (_e, d) => cb(d)),
+  onTimeUp: (cb: (d: { extra: number }) => void) =>
+    ipcRenderer.on('timer:timeUp', (_e, d) => cb(d)),
+
+  // Emergency exit (parent PIN, verified server-side). Lives in its own window.
+  emergencyExit: (childId: string, pin: string) => ipcRenderer.invoke('exit:emergency', childId, pin),
+  emergencyCancel: () => ipcRenderer.invoke('emergency:cancel'),
 });
