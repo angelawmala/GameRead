@@ -48,11 +48,18 @@ function createWindow(): void {
   });
   mainWindow = win;
   win.on('closed', () => { mainWindow = null; });
-  // Clicking the window's X does not quit; it opens the parent emergency-exit prompt.
+  // Clicking the window's X: during the required reading quota it needs the
+  // parent emergency PIN; once the child is in bonus (overtime) the quota is
+  // already met, so it offers the same Leave/Continue choice as quota-elapse.
   win.on('close', (e) => {
     if (allowQuit) return;
     e.preventDefault();
-    openEmergencyWindow();
+    if (countdown && countdown.phase === 'overtime') {
+      clearInterval(countdown.timer); // pause bonus accrual while they decide
+      send('timer:timeUp', { extra: countdown.extra });
+    } else {
+      openEmergencyWindow();
+    }
   });
   void win.loadFile(join(__dirname, '..', 'index.html'));
 }
@@ -210,6 +217,35 @@ function stopTimer(): void {
   readingActive = false;
 }
 
+// ----- Server reading session + reward loop (Step 7) -----
+// The server reward engine (start/record/end_session) is the single source of
+// truth for earned minutes. We feed it the verified reading time accrued by the
+// Step-6 gate; it turns that into redeemable play minutes in the wallet.
+interface ReadSession { id: string; childId: string; verifiedSeconds: number; pagesRead: number; currentPage: number; lastRecordAt: number }
+let session: ReadSession | null = null;
+const RECORD_EVERY_S = 20;
+
+async function recordProgress(): Promise<void> {
+  if (!session) return;
+  session.lastRecordAt = Date.now();
+  await supabase.rpc('record_progress', {
+    p_session: session.id,
+    p_verified: Math.floor(session.verifiedSeconds / 60),
+    p_pages: session.pagesRead,
+    p_page: session.currentPage,
+  });
+}
+
+async function endReadingSession(): Promise<{ ok: boolean; bonus?: number; error?: string }> {
+  if (!session) return { ok: true };
+  const sid = session.id;
+  try { await recordProgress(); } catch { /* best-effort final flush */ }
+  session = null;
+  const { data, error } = await supabase.rpc('end_session', { p_session: sid, p_ended_by: 'child' });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true, bonus: (data as { bonus_minutes?: number } | null)?.bonus_minutes ?? 0 };
+}
+
 async function getRequiredMinutes(childId: string): Promise<number> {
   const { data } = await supabase
     .from('reward_settings').select('required_minutes').eq('child_id', childId).maybeSingle();
@@ -226,6 +262,12 @@ function tick(): void {
   if (!countdown) return;
   // Not reading right now → hold the clock and tell the renderer it is paused.
   if (!isCrediting()) { emitTick(true); return; }
+
+  // Accrue verified reading toward the server reward session.
+  if (session) {
+    session.verifiedSeconds += 1;
+    if ((Date.now() - session.lastRecordAt) / 1000 >= RECORD_EVERY_S) void recordProgress();
+  }
 
   if (countdown.phase === 'reading') {
     countdown.remaining -= 1;
@@ -276,8 +318,9 @@ ipcMain.handle('timer:start', async (_event, childId: string) => {
 });
 
 ipcMain.handle('timer:continue', () => {
-  if (!countdown || countdown.phase === 'overtime') return { ok: false };
+  if (!countdown) return { ok: false };
   countdown.phase = 'overtime';
+  clearInterval(countdown.timer); // safe if already stopped; restart bonus accrual
   countdown.timer = setInterval(tick, 1000);
   emitTick(!isCrediting());
   return { ok: true };
@@ -290,8 +333,9 @@ ipcMain.handle('reading:setActive', (_event, active: boolean) => {
   return { ok: true };
 });
 
-ipcMain.handle('timer:leave', () => {
+ipcMain.handle('timer:leave', async () => {
   stopTimer();
+  await endReadingSession();
   allowQuit = true;
   app.quit();
   return { ok: true };
@@ -308,6 +352,7 @@ ipcMain.handle('exit:emergency', async (_event, childId: string, pin: string) =>
   const res = data as { ok: boolean; locked: boolean; locked_until?: string; attempts_left?: number };
   if (res.ok) {
     stopTimer();
+    await endReadingSession();
     allowQuit = true;
     app.quit();
   }
@@ -317,6 +362,46 @@ ipcMain.handle('exit:emergency', async (_event, childId: string, pin: string) =>
 // Parent dismissed the emergency prompt (X stays open; reading continues).
 ipcMain.handle('emergency:cancel', () => {
   emergencyWin?.close();
+  return { ok: true };
+});
+
+// Reading session lifecycle (renderer opens/closes a book).
+ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => {
+  if (session) return { ok: true, sessionId: session.id };
+  const { data, error } = await supabase.rpc('start_session', { p_child: String(childId), p_book: String(bookId) });
+  if (error) return { ok: false, error: error.message };
+  const id = (data as { id: string }).id;
+  session = { id, childId: String(childId), verifiedSeconds: 0, pagesRead: 1, currentPage: 1, lastRecordAt: Date.now() };
+  return { ok: true, sessionId: id };
+});
+
+ipcMain.handle('read:progress', (_event, pagesRead: number, currentPage: number) => {
+  if (session) {
+    session.pagesRead = Math.max(session.pagesRead, Number(pagesRead) || 1);
+    session.currentPage = Number(currentPage) || 1;
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('read:end', () => endReadingSession());
+
+// Wallet + play redemption.
+ipcMain.handle('wallet:get', async (_event, childId: string) => {
+  const { data, error } = await supabase.rpc('get_wallet', { p_child: String(childId) });
+  if (error) return { error: error.message };
+  const row = Array.isArray(data) ? data[0] : data;
+  return { wallet: row ?? null };
+});
+
+ipcMain.handle('play:start', async (_event, childId: string, minutes: number) => {
+  const { error } = await supabase.rpc('start_play', { p_child: String(childId), p_minutes: Math.floor(Number(minutes)) });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+});
+
+ipcMain.handle('play:end', async (_event, childId: string) => {
+  const { error } = await supabase.rpc('end_play', { p_child: String(childId) });
+  if (error) return { ok: false, error: error.message };
   return { ok: true };
 });
 

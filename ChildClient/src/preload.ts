@@ -12,6 +12,14 @@ contextBridge.exposeInMainWorld('child', {
   summary: (childId: string) => ipcRenderer.invoke('data:summary', childId),
   assignedBooks: (childId: string) => ipcRenderer.invoke('books:assigned', childId),
   bookContent: (bookId: string) => ipcRenderer.invoke('books:content', bookId),
+
+  // Reward loop: reading session + play redemption.
+  startReading: (childId: string, bookId: string) => ipcRenderer.invoke('read:start', childId, bookId),
+  readProgress: (pagesRead: number, currentPage: number) => ipcRenderer.invoke('read:progress', pagesRead, currentPage),
+  endReading: () => ipcRenderer.invoke('read:end'),
+  getWallet: (childId: string) => ipcRenderer.invoke('wallet:get', childId),
+  startPlay: (childId: string, minutes: number) => ipcRenderer.invoke('play:start', childId, minutes),
+  endPlay: (childId: string) => ipcRenderer.invoke('play:end', childId),
   verifyParentEditBlocked: (childId: string) => ipcRenderer.invoke('verify:parentEditBlocked', childId),
   signOut: () => ipcRenderer.invoke('pair:signOut'),
 

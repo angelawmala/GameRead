@@ -16,6 +16,12 @@
       #bonus { color: #1b7f4b; font-weight: 600; }
       .clock-area { margin-top: 1rem; padding: 1rem; background: #f6f5ff; border-radius: 10px; }
       .hint { color: #6b6880; font-size: 0.9rem; margin-top: 1rem; }
+      .play-area { margin-top: 1rem; padding: 1rem; background: #eefaf2; border: 1px solid #bfe6cf; border-radius: 10px; }
+      #play-balance { font-weight: 600; color: #1b7f4b; }
+      .play-row { display: flex; gap: 0.5rem; align-items: center; margin-top: 0.4rem; }
+      #play-minutes { width: 6rem; }
+      #play-timer { font-size: 1.3rem; font-weight: 600; color: #1b7f4b; margin-top: 0.4rem; }
+      #play-status { color: #6b6880; font-size: 0.9rem; }
       .library { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 0.5rem; }
       .book-btn { text-align: left; background: #f6f5ff; border: 1px solid #d8d5f0; border-radius: 10px;
                   padding: 0.7rem 1rem; min-width: 12rem; }
@@ -61,6 +67,12 @@
       </div>
 
       <p class="hint">The app closes on its own when reading time ends. A parent can exit early with the <strong>✕</strong> button, which asks for the emergency PIN.</p>
+
+      <div class="play-area">
+        <h2>Play time</h2>
+        <p id="play-balance">Play minutes available: —</p>
+        <p class="hint">Earned by reading. Spending play time will arrive in a later update.</p>
+      </div>
 
       <h2>Your books</h2>
       <div id="library" class="library">Loading your books…</div>

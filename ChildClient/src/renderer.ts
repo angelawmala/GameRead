@@ -3,12 +3,19 @@ interface PairedChild { id: string; name: string; family_code: string; reading_l
 interface StatusResult { paired: boolean; child?: PairedChild }
 interface TickData { remaining: number; extra: number; phase: string; paused?: boolean }
 interface AssignedBook { id: string; title: string; author: string; level: string; total_pages: number }
+interface Wallet { balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number }
 interface ChildApi {
   pair(code: string): Promise<{ ok: boolean; error?: string }>;
   status(): Promise<StatusResult>;
   summary(childId: string): Promise<{ assignments: number; books: number }>;
   assignedBooks(childId: string): Promise<{ books: AssignedBook[]; error?: string }>;
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
+  startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
+  readProgress(pagesRead: number, currentPage: number): Promise<{ ok: boolean }>;
+  endReading(): Promise<{ ok: boolean; bonus?: number; error?: string }>;
+  getWallet(childId: string): Promise<{ wallet: Wallet | null; error?: string }>;
+  startPlay(childId: string, minutes: number): Promise<{ ok: boolean; error?: string }>;
+  endPlay(childId: string): Promise<{ ok: boolean; error?: string }>;
   verifyParentEditBlocked(childId: string): Promise<{ blocked: boolean; rowsChanged?: number; reason?: string }>;
   signOut(): Promise<{ ok: boolean }>;
   startTimer(childId: string): Promise<{ ok: boolean; requiredMinutes?: number }>;
@@ -67,12 +74,14 @@ function boot(): void {
       .catch((e) => fail('Reading data', e));
     api!.startTimer(c.id).catch((e) => fail('Timer', e));
     loadLibrary(c.id);
+    refreshWallet();
     setStatus('Paired — reading time is running.');
   }
 
   // ----- Reading library + full-screen reader (Step 5) -----
   let pages: string[] = [];
   let pageIndex = 0;
+  let maxPage = 1;
 
   // ----- Verified-reading gate (Step 6) -----
   // We report to the main process whether the child is genuinely reading: a book
@@ -124,6 +133,8 @@ function boot(): void {
     el('page-indicator').textContent = `Page ${pageIndex + 1} of ${pages.length}`;
     el('page-text').scrollTop = 0;
     pageShownAt = Date.now();
+    maxPage = Math.max(maxPage, pageIndex + 1);
+    api!.readProgress(maxPage, pageIndex + 1).catch(() => undefined);
     (el('prev-page') as HTMLButtonElement).disabled = pageIndex === 0;
     (el('next-page') as HTMLButtonElement).disabled = pageIndex >= pages.length - 1;
   }
@@ -135,13 +146,16 @@ function boot(): void {
         if (r.error || !r.text) { setStatus('Could not open book: ' + (r.error ?? 'no content')); return; }
         pages = paginate(r.text, 1400);
         pageIndex = 0;
+        maxPage = 1;
         el('reader-title').textContent = book.title;
         el('pace-hint').textContent = '';
-        renderPage();
         el('reader').classList.add('open');
         readerOpen = true;
         markActivity();
         reportReading(true);
+        api!.startReading(currentChild!.id, book.id)
+          .then(() => renderPage())
+          .catch((e) => fail('Start reading', e));
         setStatus(`Reading “${book.title}”.`);
       })
       .catch((e) => fail('Open book', e));
@@ -173,7 +187,22 @@ function boot(): void {
     el('reader').classList.remove('open');
     readerOpen = false;
     reportReading(false);
+    api!.endReading()
+      .then((r) => { if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`); refreshWallet(); })
+      .catch(() => undefined);
   };
+
+  // ----- Earned play time (read-only this iteration; redemption is deferred) -----
+  function refreshWallet(): void {
+    if (!currentChild) return;
+    api!.getWallet(currentChild.id)
+      .then((r) => {
+        el('play-balance').textContent = (r.error || !r.wallet)
+          ? 'Play minutes available: —'
+          : `Play minutes available: ${r.wallet.balance_minutes}`;
+      })
+      .catch(() => undefined);
+  }
   (el('prev-page') as HTMLButtonElement).onclick = (): void => { if (pageIndex > 0) { pageIndex--; renderPage(); } };
   (el('next-page') as HTMLButtonElement).onclick = (): void => {
     if (pageIndex >= pages.length - 1) return;
