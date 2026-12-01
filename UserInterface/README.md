@@ -1,79 +1,138 @@
-# GameRead frontend
+# GameRead — Web App (Parent Dashboard + Child Prototype)
 
-UI-only React prototype for GameRead (child reading client + parent dashboard). No backend yet:
-all data goes through a swappable service layer so Supabase can be attached later.
+GameRead is an "earn screen-time by reading" parental-control platform: children read
+parent-uploaded books to earn play-time, and parents manage children, books, app rules,
+schedules and reward ratios. This repository is the **React web app**, now wired to a
+live **Supabase** backend. (The production child reader is a separate desktop app; the
+web `/child` screens remain as a prototype.)
 
-## Run
+---
+
+## Quick start
+
 ```bash
 npm install
-npm run dev        # http://localhost:5173  (HashRouter, so refresh works anywhere)
-npm run build      # type-check + production build
+cp .env.example .env.local      # fill in your Supabase URL + publishable key
+npm run dev                     # http://localhost:5173  (HashRouter)
+npm run build                   # tsc type-check + production build
 npm run lint
-npm test           # reward formula tests
+npm test                        # reward-formula unit tests
 ```
-Open `/#/dev/components` for the living component gallery.
 
-## Stack
-Vite · React 18 · TypeScript (strict) · Tailwind (tokens in `tailwind.config.js`) · React Router (HashRouter, one flat table in `src/routes.tsx`) · TanStack Query · Recharts · react-hook-form + zod.
+The app talks to Supabase on every request, so **`.env.local` is required**:
+
+```ini
+VITE_SUPABASE_URL=https://<project-ref>.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_...   # publishable key — safe in the client; RLS protects data
+```
+
+Regenerate DB types after any schema change:
+
+```bash
+npx supabase gen types typescript --project-id <project-ref> > src/types/supabase.ts
+```
+
+---
+
+## Tech stack
+
+Vite · React 18 · TypeScript (strict) · Tailwind (tokens in `tailwind.config.js`) ·
+React Router (HashRouter, one flat table in `src/routes.tsx`) · TanStack Query · Recharts ·
+react-hook-form + zod · **@supabase/supabase-js** · **pdfjs-dist / mammoth / jszip** (client-side
+document parsing).
+
+---
+
+## Architecture
+
+- **Swappable data layer.** The UI only ever calls the `GameReadApi` interface
+  (`src/services/api.ts`). `src/services/index.ts` wires it to `supabaseApi.ts`
+  (`src/services/supabaseClient.ts` holds the typed client). Screens never import services
+  directly — they use the hooks in `src/hooks` (`queries.ts` reads, `mutations.ts` writes).
+- **Server-authoritative rewards (NFR-05).** The reward formula
+  `min(floor(verifiedMinutes × ratio), dailyCapRemaining)` lives in `src/lib/reward.ts` for
+  **optimistic display only**; the source of truth is the `end_session` Postgres RPC, which
+  writes the earned ledger row. Wallet/session/play-time writes all go through
+  `SECURITY DEFINER` RPCs so a tampered client cannot credit itself.
+- **Realtime.** `subscribe()` listens to Postgres changes so parent + device stay in sync.
+
+---
+
+## Supabase backend
+
+- **Tables** (`public`): `profiles`, `children`, `books`, `current_reads`, `book_progress`,
+  `assignments`, `reading_sessions`, `rules`, `reward_settings`, `schedule_blocks`, `alerts`,
+  `playtime_ledger`, `live_state`, `preferences`.
+- **RLS.** Every table is row-level-secured and family-scoped: a parent sees their own data,
+  a paired child sees its own. Parent-control tables (`reward_settings`, `rules`,
+  `schedule_blocks`, `assignments`, `books`) are **read-only to the child** — only the owning
+  parent can write. Anonymous accounts cannot create children.
+- **RPCs.** `end_session` (reward engine), `get_wallet`, `get_stats`, `start/pause/resume/
+  record_progress/end` session, `spend_playtime` / `start_play` / `end_play`, `pair_device`
+  (family-code pairing), `email_for_identifier` (username→email login), plus RLS helpers.
+- **Storage.** Private `book-files` bucket holds each uploaded book's original file and its
+  normalized text, under a per-parent `{parent_id}/{book_id}/…` prefix enforced by policies.
+
+### Auth
+Email/password (sign in with **username or email**), **Google OAuth**, and **anonymous
+sign-in** for child device pairing via a 6-digit `family_code`. Dashboard prerequisites:
+enable **Anonymous sign-ins** and the **Google** provider, and (for instant signup→home)
+turn **Confirm email** off. The returning OAuth session is handled by
+`src/hooks/useAuthSync.ts`.
+
+### Book uploads
+Parents upload a document (**PDF, DOCX, EPUB, TXT, Markdown, HTML**) in the Library. It is
+parsed **client-side** (`src/lib/ingest.ts`) into normalized reading text + a page count,
+then the original and text are stored in Supabase Storage — so readers consume plain text and
+never parse raw files. Guardrails: type allowlist, 25 MB cap, and an ownership-consent check.
+
+---
 
 ## Route map
-| Route | Screen | Status |
-|---|---|---|
-| `/` | Sign up / Log in (+ role) | Phase 5 |
-| `/parent` | Dashboard | Phase 4 |
-| `/parent/family` | My Family (+ session control drawer) | Phase 4 |
-| `/parent/tasks` | Assigned Tasks | Phase 4 |
-| `/parent/rules` | Rules (tabs: Apps / Schedules / Rewards) | Phase 4 |
-| `/parent/playtime` | Playtime and History (tabs: Playtime / History / Alerts) | Phase 4 |
-| `/parent/settings` | Settings | Phase 4 |
-| `/child` | Home | Done |
-| `/child/read/:bookId` | Reader | Done |
-| `/child/tasks` | Assigned Tasks | Done |
-| `/child/history` | History and Play Time wallet (`?tab=wallet`) | Done |
-| `/child/settings` | Settings | Done |
-| `/dev/components` | Component gallery | Done |
 
-Session dialogs, the lockdown notice, add-reading, add-child and rule editors are modals/drawers/tabs, not routes.
+| Route | Screen |
+|---|---|
+| `/` | Sign up / Log in (email/username, Google, or child family-code) |
+| `/parent` | Dashboard (live metrics + monthly chart) |
+| `/parent/family` | My Family (add child → real pairing code) |
+| `/parent/tasks` | Assigned Tasks (assign from your library) |
+| `/parent/library` | Library (upload / preview / remove books) |
+| `/parent/rules` | Rules (Apps / interactive Schedule grid / Rewards) |
+| `/parent/playtime` | Playtime & History (Wallet / Ledger / Alerts) |
+| `/parent/settings` | Settings |
+| `/child/*` | Child web prototype (superseded by the desktop reader) |
+| `/dev/components` | Component gallery |
 
-## Folder layout
+---
+
+## Project structure
+
 ```
 src/
-  components/ui/   shared design system (Card, Pill, Button, BookCover, ProgressBar, Sidebar, WindowFrame, Modal, Tabs, Toast, Fields, DataState…)
-  layouts/         ChildLayout (pink 1000x700 window) · ParentLayout (cream web + blue sidebar)
-  features/        screens, grouped by role (auth, child, parent, dev)
-  hooks/           queries.ts (reads) · mutations.ts (writes) · useActiveChild · useCrossTabSync
-  services/        api.ts (interface) · mockApi.ts · seed.ts · index.ts (the swap point)
-  lib/             reward.ts (formula, tested) · format.ts
-  types/db.ts      types mirroring the planned Supabase tables
-design/            reference slides from the proposal
+  components/ui/   shared design system (Card, Button, BookCover, Modal, Select, DataState, …)
+  layouts/         ChildLayout · ParentLayout (cream web + blue sidebar)
+  features/        screens grouped by role (auth, child, parent, dev)
+  hooks/           queries.ts (reads) · mutations.ts (writes) · useActiveChild · useAuthSync · useCrossTabSync
+  services/        api.ts (interface) · supabaseApi.ts · supabaseClient.ts · index.ts
+  lib/             reward.ts (display formula) · ingest.ts (document parsing) · paginate.ts · format.ts
+  types/           db.ts (app types) · supabase.ts (generated DB types)
 ```
 
-## Rules for screens
-1. Never import `services/*` or seed data in a component. Use the hooks in `src/hooks`.
-2. Every list/form needs loading, empty and error states (`<DataState>`).
-3. Use the tokens (pink / blue / cream / navy / accent) and shared components, no ad-hoc colours.
-4. Reward maths lives only in `src/lib/reward.ts`: `min(floor(verifiedMinutes * ratio), dailyCapRemaining)`.
+---
 
-## Connecting Supabase later
-1. Create tables matching `src/types/db.ts` (snake_case). Add Row Level Security so a parent only sees their own children.
-2. `npm i @supabase/supabase-js`, create `src/services/supabaseApi.ts` implementing `GameReadApi`:
-   `auth.*` -> Supabase Auth (+ Google/Apple OAuth), `*.list/get/add` -> PostgREST,
-   `sessions.getLiveState` / `subscribe` -> Realtime channels, `sessions.end` and `playtime.wallet` -> Postgres functions
-   (so the reward is validated server-side, NFR-05), `stats.get` -> a SQL view.
-3. In `src/services/index.ts` change `export const api = mockApi` to `supabaseApi`. No screen changes needed.
-4. `npx supabase gen types typescript` and align `types/db.ts`.
+## Conventions
 
-## Simulated parts (until the device agent exists)
-Process scanning, blocking and tamper detection (F-01 to F-05) are represented by `sessions.simulateBlockedApp`,
-`alerts.fire` and `sessions.parentOverride`, driven from the floating **Demo tools** panel (bottom-right): simulate a blocked app, task switching, parent override, tamper alert, switch role, change the reading-clock speed (60x makes one second count as one reading minute) and reset data.
+1. Screens use the hooks in `src/hooks` — never import `services/*` directly.
+2. Every list/form handles loading, empty and error via `<DataState>`.
+3. Use the design tokens (pink / blue / cream / navy / accent) and shared components.
+4. Reward maths stays in `src/lib/reward.ts`; the server RPC is authoritative.
+5. Regenerate `src/types/supabase.ts` after every schema change.
 
-## Demo data
-Seed data matches the design slides (10 h 43 min read -> 3 h 15 min unlocked). Demo parent login:
-`demo.parent@gameread.app` / `demo1234`, or any 6-digit family code for the child. State lives in `localStorage`
-(`gameread.db.v1`); clear it or use "Reset demo data" to reseed. Parent and child can run in two tabs and stay in sync.
+---
 
-## Child client notes
-- The reader's timer only counts *verified* reading: it stops when paused, idle for 60 s ("Still reading?" prompt), locked down or ended.
-- Progress is saved to the service layer every 2 s (`sessions.recordProgress`); ending a session computes the bonus with `src/lib/reward.ts`.
-- All books use the same public-domain sample text (Alice's Adventures in Wonderland), paginated by `src/lib/paginate.ts`.
-- The lockdown notice (`features/child/LockdownOverlay.tsx`) renders inside the child window whenever the live state reports lockdown.
+## Status & remaining work
+
+- **Parent side** runs on live Supabase data across all screens.
+- The **device agent / desktop reader** (process scanning, blocking, tamper detection) is a
+  separate application; `alerts` and `live_state` populate once it writes to them.
+- The web `/child` screens are a prototype kept for reference.
