@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>GameRead Child Client</title>
+    <style>
+      body { font-family: system-ui, sans-serif; margin: 2rem; color: #28253d; }
+      h1 { font-size: 1.25rem; }
+      button { padding: 0.6rem 1rem; margin-right: 0.5rem; font-size: 1rem; cursor: pointer; border-radius: 8px; }
+      pre { margin-top: 1rem; background: #f3f3f3; padding: 1rem; border-radius: 8px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>GameRead Child Client — Step 2 harness</h1>
+    <p>Detect and close Notepad via the Electron <strong>main</strong> process (built-in tasklist / taskkill).</p>
+    <button id="detect">Detect Notepad</button>
+    <button id="close">Close Notepad</button>
+    <pre id="status">Idle.</pre>
+    <script src="./dist/renderer.js"></script>
+  </body>
+</html>

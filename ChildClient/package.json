@@ -1,0 +1,17 @@
+{
+  "name": "gameread-child-client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "GameRead child desktop client (Electron + TypeScript).",
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "electron .",
+    "dev": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^33.2.0",
+    "typescript": "^5.6.3"
+  }
+}
