@@ -432,9 +432,9 @@ export type Database = {
         ]
       }
       reward_settings: {
-        Row: { child_id: string; daily_cap_minutes: number; ratio: number; required_minutes: number }
-        Insert: { child_id: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
-        Update: { child_id?: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
+        Row: { base_minutes: number; bonus_cap_minutes: number; child_id: string; daily_cap_minutes: number; ratio: number; required_minutes: number }
+        Insert: { base_minutes?: number; bonus_cap_minutes?: number; child_id: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
+        Update: { base_minutes?: number; bonus_cap_minutes?: number; child_id?: string; daily_cap_minutes?: number; ratio?: number; required_minutes?: number }
         Relationships: [
           {
             foreignKeyName: "reward_settings_child_id_fkey"

@@ -94,12 +94,16 @@ export interface Rule {
 
 export interface RewardSettings {
   child_id: string;
-  /** Play minutes earned per verified reading minute. */
+  /** Play minutes earned per verified reading minute beyond the quota (k). */
   ratio: number;
   daily_cap_minutes: number;
   /** Minimum daily reading the child must complete (minutes). The child client
    *  counts down against this; it is also the reward threshold R. */
   required_minutes: number;
+  /** Flat play minutes granted once the quota is met (A). */
+  base_minutes: number;
+  /** Upper bound on the variable bonus B (B_max). */
+  bonus_cap_minutes: number;
 }
 
 export type ScheduleKind = 'reading' | 'lockdown';

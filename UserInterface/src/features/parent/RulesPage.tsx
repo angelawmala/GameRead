@@ -218,29 +218,54 @@ function RewardsTab({ childId }: { childId: string | undefined }) {
   const save = useSaveRewards();
   const [ratio, setRatio] = useState(0.3);
   const [cap, setCap] = useState(120);
+  const [base, setBase] = useState(0);
+  const [bonusCap, setBonusCap] = useState(30);
 
   useEffect(() => {
-    if (settings) { setRatio(settings.ratio); setCap(settings.daily_cap_minutes); }
+    if (settings) {
+      setRatio(settings.ratio);
+      setCap(settings.daily_cap_minutes);
+      setBase(settings.base_minutes);
+      setBonusCap(settings.bonus_cap_minutes);
+    }
   }, [settings]);
 
   const onSave = (): void => {
     if (!childId) return;
-    save.mutate({ child_id: childId, ratio, daily_cap_minutes: cap, required_minutes: settings?.required_minutes ?? 20 }, {
+    save.mutate({
+      child_id: childId, ratio, daily_cap_minutes: cap,
+      required_minutes: settings?.required_minutes ?? 20,
+      base_minutes: base, bonus_cap_minutes: bonusCap,
+    }, {
       onSuccess: () => toast.success('Rewards saved.'),
       onError: (e) => toast.error(e.message),
     });
   };
 
+  const numField = 'w-full rounded-pill border border-navy/20 bg-cream px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent';
+  const clampInt = (raw: string): number => Math.max(0, parseInt(raw) || 0);
+
   return (
     <Card className="max-w-xl space-y-6 bg-white p-6 shadow-window">
-      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Sliders className="h-5 w-5 text-accent" /> Reading-to-Play Ratio</h2>
+      <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Sliders className="h-5 w-5 text-accent" /> Reading-to-Play Reward</h2>
+      <p className="text-sm text-navy-soft">Reward once the minimum reading is met: a flat base, plus the ratio applied to every extra minute read, up to a bonus cap. Nothing is earned below the minimum.</p>
       <div className="space-y-2">
-        <div className="flex justify-between text-sm font-semibold text-navy"><span>Play minutes per reading minute</span><span className="text-accent">{ratio}x</span></div>
+        <div className="flex justify-between text-sm font-semibold text-navy"><span>Play minutes per extra reading minute</span><span className="text-accent">{ratio}x</span></div>
         <input type="range" min="0.1" max="2" step="0.1" value={ratio} onChange={(e) => setRatio(parseFloat(e.target.value))} className="w-full cursor-pointer accent-accent" />
       </div>
-      <div className="space-y-2 border-t border-navy/10 pt-4">
+      <div className="grid grid-cols-1 gap-4 border-t border-navy/10 pt-4 sm:grid-cols-2">
+        <div className="space-y-2">
+          <label className="block text-sm font-semibold text-navy">Base reward (minutes)</label>
+          <input type="number" min={0} value={base} onChange={(e) => setBase(clampInt(e.target.value))} className={numField} />
+        </div>
+        <div className="space-y-2">
+          <label className="block text-sm font-semibold text-navy">Bonus cap (minutes)</label>
+          <input type="number" min={0} value={bonusCap} onChange={(e) => setBonusCap(clampInt(e.target.value))} className={numField} />
+        </div>
+      </div>
+      <div className="space-y-2">
         <label className="block text-sm font-semibold text-navy">Daily play cap (minutes)</label>
-        <input type="number" min={0} value={cap} onChange={(e) => setCap(parseInt(e.target.value) || 0)} className="w-full rounded-pill border border-navy/20 bg-cream px-4 py-2.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-accent" />
+        <input type="number" min={0} value={cap} onChange={(e) => setCap(clampInt(e.target.value))} className={numField} />
       </div>
       <div className="flex justify-end"><Button variant="primary" onClick={onSave} loading={save.isPending} disabled={!childId}><Check className="mr-1 h-4 w-4" /> Save</Button></div>
     </Card>
