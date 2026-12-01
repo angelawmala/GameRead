@@ -137,6 +137,33 @@ ipcMain.handle('data:summary', async (_event, childId: string) => {
   return { assignments: assignments.data?.length ?? 0, books: books.data?.length ?? 0 };
 });
 
+// ----- Reading library (Step 5): assigned books + their text content -----
+// The child may only open books assigned to them; content is pulled from the
+// book-files Storage bucket, which RLS scopes to the child's family.
+ipcMain.handle('books:assigned', async (_event, childId: string) => {
+  const { data: asgs, error: ae } = await supabase
+    .from('assignments').select('book_id').eq('child_id', String(childId));
+  if (ae) return { books: [], error: ae.message };
+  const ids = Array.from(new Set((asgs ?? []).map((a) => (a as { book_id: string }).book_id)));
+  if (ids.length === 0) return { books: [] };
+  const { data: books, error: be } = await supabase
+    .from('books').select('id, title, author, level, total_pages').in('id', ids);
+  if (be) return { books: [], error: be.message };
+  return { books: books ?? [] };
+});
+
+ipcMain.handle('books:content', async (_event, bookId: string) => {
+  const { data: book, error } = await supabase
+    .from('books').select('content_path').eq('id', String(bookId)).single();
+  if (error) return { error: error.message };
+  const path = (book as { content_path: string | null } | null)?.content_path;
+  if (!path) return { error: 'This book has no readable content.' };
+  const dl = await supabase.storage.from('book-files').download(path);
+  if (dl.error) return { error: dl.error.message };
+  const text = await dl.data.text();
+  return { text };
+});
+
 // Proof that a paired child cannot edit parent-only data: attempt a parent-only write.
 // RLS must reject it (0 rows changed), never the child app.
 ipcMain.handle('verify:parentEditBlocked', async (_event, childId: string) => {

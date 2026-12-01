@@ -10,6 +10,8 @@ contextBridge.exposeInMainWorld('child', {
   pair: (code: string) => ipcRenderer.invoke('pair:withCode', code),
   status: () => ipcRenderer.invoke('pair:status'),
   summary: (childId: string) => ipcRenderer.invoke('data:summary', childId),
+  assignedBooks: (childId: string) => ipcRenderer.invoke('books:assigned', childId),
+  bookContent: (bookId: string) => ipcRenderer.invoke('books:content', bookId),
   verifyParentEditBlocked: (childId: string) => ipcRenderer.invoke('verify:parentEditBlocked', childId),
   signOut: () => ipcRenderer.invoke('pair:signOut'),
 
