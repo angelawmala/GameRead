@@ -4,12 +4,7 @@ import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 import { Logo, Card, Button, Input, useToast } from '@/components/ui';
-import {
-  useSignUp,
-  useSignIn,
-  useProviderSignIn,
-  useJoinWithCode,
-} from '@/hooks/mutations';
+import { useSignUp, useSignIn, useProviderSignIn } from '@/hooks/mutations';
 
 const signUpSchema = z.object({
   username: z.string().min(3, 'Username must be at least 3 characters'),
@@ -25,16 +20,11 @@ const logInSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-const childCodeSchema = z.object({
-  code: z.string().regex(/^\d{6}$/, 'Enter a valid 6-digit family code'),
-});
-
 type SignUpForm = z.infer<typeof signUpSchema>;
 type LogInForm = z.infer<typeof logInSchema>;
-type ChildCodeForm = z.infer<typeof childCodeSchema>;
 
+/** Parent authentication. Children sign in on the GameRead desktop app via a family code. */
 export function AuthPage() {
-  const [role, setRole] = useState<'parent' | 'child'>('parent');
   const [mode, setMode] = useState<'signup' | 'login'>('signup');
   const navigate = useNavigate();
   const toast = useToast();
@@ -42,74 +32,40 @@ export function AuthPage() {
   const signUpMutation = useSignUp();
   const signInMutation = useSignIn();
   const providerMutation = useProviderSignIn();
-  const joinCodeMutation = useJoinWithCode();
 
   const signUpForm = useForm<SignUpForm>({
     resolver: zodResolver(signUpSchema),
     defaultValues: { username: '', email: '', password: '', consent: undefined as unknown as true },
   });
-
   const logInForm = useForm<LogInForm>({
     resolver: zodResolver(logInSchema),
     defaultValues: { identifier: '', password: '' },
   });
 
-  const childForm = useForm<ChildCodeForm>({
-    resolver: zodResolver(childCodeSchema),
-    defaultValues: { code: '' },
-  });
-
-  const handleSignUp = (data: SignUpForm) => {
+  const handleSignUp = (data: SignUpForm): void => {
     signUpMutation.mutate(
       { email: data.email, username: data.username, password: data.password, role: 'parent' },
       {
-        onSuccess: () => {
-          toast.success('Account created successfully!');
-          navigate('/parent');
-        },
-        onError: (err) => {
-          toast.error(err.message);
-        },
+        onSuccess: () => { toast.success('Account created successfully!'); navigate('/parent'); },
+        onError: (err) => toast.error(err.message),
       },
     );
   };
 
-  const handleLogIn = (data: LogInForm) => {
+  const handleLogIn = (data: LogInForm): void => {
     signInMutation.mutate(
       { identifier: data.identifier, password: data.password },
       {
-        onSuccess: () => {
-          toast.success('Logged in successfully!');
-          navigate('/parent');
-        },
-        onError: (err) => {
-          toast.error(err.message);
-        },
+        onSuccess: () => { toast.success('Logged in successfully!'); navigate('/parent'); },
+        onError: (err) => toast.error(err.message),
       },
     );
   };
 
-  const handleChildJoin = (data: ChildCodeForm) => {
-    joinCodeMutation.mutate(data.code, {
-      onSuccess: () => {
-        toast.success('Device paired successfully!');
-        navigate('/child');
-      },
-      onError: (err) => {
-        toast.error(err.message);
-      },
-    });
-  };
-
-  const handleProvider = (provider: 'google' | 'apple' | 'other') => {
-    providerMutation.mutate(provider, {
-      onSuccess: () => {
-        toast.success(`Signed in with ${provider}`);
-        navigate('/parent');
-      },
-      onError: (err) => {
-        toast.error(err.message);
-      },
+  const handleGoogle = (): void => {
+    providerMutation.mutate('google', {
+      onSuccess: () => { toast.success('Signed in with Google'); navigate('/parent'); },
+      onError: (err) => toast.error(err.message),
     });
   };
 
@@ -125,183 +81,91 @@ export function AuthPage() {
           <p className="text-navy-soft text-base">
             Encourage daily reading habits with built-in parental controls, customized reward schedules, and real-time activity tracking.
           </p>
+          <p className="text-sm text-navy-soft">
+            Children read on the GameRead desktop app — pair their device with a family code from the My Family page.
+          </p>
         </div>
 
-        {/* Right column: Auth card */}
+        {/* Right column: Parent auth card */}
         <Card className="p-6 bg-white shadow-window">
-          {/* Role tabs */}
-          <div className="flex rounded-pill bg-blue/20 p-1 mb-6">
+          <div className="flex justify-between items-center border-b border-navy/10 pb-3 mb-5">
+            <h2 className="text-xl font-semibold text-navy">{mode === 'signup' ? 'Create Account' : 'Welcome Back'}</h2>
             <button
               type="button"
-              onClick={() => setRole('parent')}
-              className={`flex-1 py-2 text-sm font-semibold rounded-pill transition-colors ${
-                role === 'parent' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-              }`}
+              onClick={() => setMode(mode === 'signup' ? 'login' : 'signup')}
+              className="text-sm font-semibold text-accent hover:underline"
             >
-              Parent
-            </button>
-            <button
-              type="button"
-              onClick={() => setRole('child')}
-              className={`flex-1 py-2 text-sm font-semibold rounded-pill transition-colors ${
-                role === 'child' ? 'bg-navy text-cream shadow' : 'text-navy hover:text-accent'
-              }`}
-            >
-              Child
+              {mode === 'signup' ? 'Log in instead' : 'Sign up instead'}
             </button>
           </div>
 
-          {role === 'child' ? (
-            /* Child family code login */
-            <form onSubmit={childForm.handleSubmit(handleChildJoin)} className="space-y-4">
-              <div className="text-center space-y-2 mb-4">
-                <h2 className="text-xl font-semibold text-navy">Enter Family Code</h2>
-                <p className="text-sm text-navy-soft">
-                  Ask your parent for your 6-digit family pairing code to connect this device.
-                </p>
-              </div>
-
+          {mode === 'signup' ? (
+            <form onSubmit={signUpForm.handleSubmit(handleSignUp)} className="space-y-4">
               <Input
-                label="6-Digit Family Code"
-                type="text"
-                maxLength={6}
-                placeholder="123456"
-                error={childForm.formState.errors.code?.message}
-                {...childForm.register('code')}
+                label="Username" type="text" placeholder="e.g. SarahM"
+                error={signUpForm.formState.errors.username?.message} {...signUpForm.register('username')}
               />
-
+              <Input
+                label="Email Address" type="email" placeholder="parent@example.com"
+                error={signUpForm.formState.errors.email?.message} {...signUpForm.register('email')}
+              />
+              <div>
+                <Input
+                  label="Password" type="password" placeholder="••••••••"
+                  error={signUpForm.formState.errors.password?.message} {...signUpForm.register('password')}
+                />
+                <p className="text-xs text-navy-soft mt-1">At least 6 characters</p>
+              </div>
+              <div className="space-y-1">
+                <label className="flex items-center gap-2 cursor-pointer text-sm text-navy">
+                  <input
+                    type="checkbox" className="rounded border-navy/30 text-accent focus:ring-accent h-4 w-4"
+                    {...signUpForm.register('consent')}
+                  />
+                  <span>I'm the parent or guardian</span>
+                </label>
+                {signUpForm.formState.errors.consent?.message && (
+                  <p className="text-xs text-danger font-medium">{signUpForm.formState.errors.consent.message}</p>
+                )}
+              </div>
               <Button
-                type="submit"
-                variant="primary"
-                className="w-full h-11 text-base uppercase tracking-wide mt-2"
-                loading={joinCodeMutation.isPending}
+                type="submit" variant="primary" className="w-full h-11 text-base uppercase tracking-wide mt-2"
+                loading={signUpMutation.isPending}
               >
-                Connect Device
+                Create Account
               </Button>
-
             </form>
           ) : (
-            /* Parent Sign Up / Log In */
-            <div>
-              {/* Mode Switcher */}
-              <div className="flex justify-between items-center border-b border-navy/10 pb-3 mb-5">
-                <h2 className="text-xl font-semibold text-navy">
-                  {mode === 'signup' ? 'Create Account' : 'Welcome Back'}
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setMode(mode === 'signup' ? 'login' : 'signup')}
-                  className="text-sm font-semibold text-accent hover:underline"
-                >
-                  {mode === 'signup' ? 'Log in instead' : 'Sign up instead'}
-                </button>
-              </div>
-
-              {mode === 'signup' ? (
-                <form onSubmit={signUpForm.handleSubmit(handleSignUp)} className="space-y-4">
-                  <Input
-                    label="Username"
-                    type="text"
-                    placeholder="e.g. SarahM"
-                    error={signUpForm.formState.errors.username?.message}
-                    {...signUpForm.register('username')}
-                  />
-
-                  <Input
-                    label="Email Address"
-                    type="email"
-                    placeholder="parent@example.com"
-                    error={signUpForm.formState.errors.email?.message}
-                    {...signUpForm.register('email')}
-                  />
-
-                  <div>
-                    <Input
-                      label="Password"
-                      type="password"
-                      placeholder="••••••••"
-                      error={signUpForm.formState.errors.password?.message}
-                      {...signUpForm.register('password')}
-                    />
-                    <p className="text-xs text-navy-soft mt-1">At least 6 characters</p>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="flex items-center gap-2 cursor-pointer text-sm text-navy">
-                      <input
-                        type="checkbox"
-                        className="rounded border-navy/30 text-accent focus:ring-accent h-4 w-4"
-                        {...signUpForm.register('consent')}
-                      />
-                      <span>I'm the parent or guardian</span>
-                    </label>
-                    {signUpForm.formState.errors.consent?.message && (
-                      <p className="text-xs text-danger font-medium">
-                        {signUpForm.formState.errors.consent.message}
-                      </p>
-                    )}
-                  </div>
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    className="w-full h-11 text-base uppercase tracking-wide mt-2"
-                    loading={signUpMutation.isPending}
-                  >
-                    Create Account
-                  </Button>
-                </form>
-              ) : (
-                <form onSubmit={logInForm.handleSubmit(handleLogIn)} className="space-y-4">
-                  <Input
-                    label="Username or Email"
-                    type="text"
-                    placeholder="parent@example.com"
-                    error={logInForm.formState.errors.identifier?.message}
-                    {...logInForm.register('identifier')}
-                  />
-
-                  <Input
-                    label="Password"
-                    type="password"
-                    placeholder="••••••••"
-                    error={logInForm.formState.errors.password?.message}
-                    {...logInForm.register('password')}
-                  />
-
-                  <Button
-                    type="submit"
-                    variant="primary"
-                    className="w-full h-11 text-base uppercase tracking-wide mt-2"
-                    loading={signInMutation.isPending}
-                  >
-                    Log In
-                  </Button>
-                </form>
-              )}
-
-              {/* Social Logins */}
-              <div className="mt-6 space-y-3">
-                <div className="relative flex items-center justify-center">
-                  <div className="border-t border-navy/10 w-full" />
-                  <span className="bg-white px-3 text-xs text-navy-soft uppercase absolute">
-                    Continue with
-                  </span>
-                </div>
-
-                <Button
-                  type="button"
-                  variant="solid"
-                  className="h-10 w-full text-xs"
-                  onClick={() => handleProvider('google')}
-                  disabled={providerMutation.isPending}
-                >
-                  Continue with Google
-                </Button>
-
-              </div>
-            </div>
+            <form onSubmit={logInForm.handleSubmit(handleLogIn)} className="space-y-4">
+              <Input
+                label="Username or Email" type="text" placeholder="parent@example.com"
+                error={logInForm.formState.errors.identifier?.message} {...logInForm.register('identifier')}
+              />
+              <Input
+                label="Password" type="password" placeholder="••••••••"
+                error={logInForm.formState.errors.password?.message} {...logInForm.register('password')}
+              />
+              <Button
+                type="submit" variant="primary" className="w-full h-11 text-base uppercase tracking-wide mt-2"
+                loading={signInMutation.isPending}
+              >
+                Log In
+              </Button>
+            </form>
           )}
+
+          <div className="mt-6 space-y-3">
+            <div className="relative flex items-center justify-center">
+              <div className="border-t border-navy/10 w-full" />
+              <span className="bg-white px-3 text-xs text-navy-soft uppercase absolute">Continue with</span>
+            </div>
+            <Button
+              type="button" variant="solid" className="h-10 w-full text-xs"
+              onClick={handleGoogle} disabled={providerMutation.isPending}
+            >
+              Continue with Google
+            </Button>
+          </div>
         </Card>
       </div>
     </div>

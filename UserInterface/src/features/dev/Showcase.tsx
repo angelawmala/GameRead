@@ -10,8 +10,6 @@ import { Link } from 'react-router-dom';
 
 const nav: NavItem[] = [
   { label: 'Home', to: '/dev/components', end: true },
-  { label: 'History', to: '/child/history' },
-  { label: 'Assigned Tasks', to: '/child/tasks' },
 ];
 
 /**
@@ -41,7 +39,7 @@ export function Showcase() {
         <h2 className="mb-3 text-xl font-semibold">Child home composition (slide 1)</h2>
         <WindowFrame tone="pink">
           <div className="flex h-full">
-            <Sidebar items={nav} settingsTo="/child/settings" />
+            <Sidebar items={nav} settingsTo="/dev/components" />
             <div className="min-w-0 flex-1 space-y-4 px-6 pb-6 pt-14">
               <Card className="py-5">
                 <div className="mb-2 text-center text-sm uppercase tracking-wide">Read–Play Converter</div>
