@@ -5,17 +5,33 @@
     <title>GameRead Child Client</title>
     <style>
       body { font-family: system-ui, sans-serif; margin: 2rem; color: #28253d; }
-      h1 { font-size: 1.25rem; }
-      button { padding: 0.6rem 1rem; margin-right: 0.5rem; font-size: 1rem; cursor: pointer; border-radius: 8px; }
+      h1 { font-size: 1.4rem; }
+      h2 { font-size: 1.1rem; }
+      input { padding: 0.55rem 0.8rem; font-size: 1.4rem; letter-spacing: 0.3rem; width: 9rem; text-align: center; border: 1px solid #bbb; border-radius: 8px; }
+      button { padding: 0.6rem 1rem; margin-right: 0.5rem; margin-top: 0.5rem; font-size: 1rem; cursor: pointer; border-radius: 8px; }
       pre { margin-top: 1rem; background: #f3f3f3; padding: 1rem; border-radius: 8px; white-space: pre-wrap; }
+      section { margin-top: 1rem; }
     </style>
   </head>
   <body>
-    <h1>GameRead Child Client — Step 2 harness</h1>
-    <p>Detect and close Notepad via the Electron <strong>main</strong> process (built-in tasklist / taskkill).</p>
-    <button id="detect">Detect Notepad</button>
-    <button id="close">Close Notepad</button>
-    <pre id="status">Idle.</pre>
+    <h1>GameRead Child Client</h1>
+
+    <section id="pair-view">
+      <h2>Pair this device</h2>
+      <p>Enter the 6-digit family code from the parent's <strong>My Family</strong> page.</p>
+      <input id="code" inputmode="numeric" maxlength="6" placeholder="123456" />
+      <button id="pair">Pair device</button>
+    </section>
+
+    <section id="paired-view" style="display:none">
+      <h2>Paired</h2>
+      <p id="child-info"></p>
+      <p id="data-summary"></p>
+      <button id="verify">Run security check (try to edit parent settings)</button>
+      <button id="signout">Unpair / sign out</button>
+    </section>
+
+    <pre id="status">Loading…</pre>
     <script src="./dist/renderer.js"></script>
   </body>
 </html>
