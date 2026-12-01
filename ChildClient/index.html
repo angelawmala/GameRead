@@ -26,11 +26,13 @@
       .reader.open { display: flex; }
       .reader-top { display: flex; align-items: center; justify-content: space-between; }
       .reader-top #reader-title { font-size: 1.2rem; font-weight: 600; }
+      #reader-timer { font-weight: 600; color: #4c3fd6; }
       .page-text { flex: 1; overflow-y: auto; max-width: 46rem; width: 100%; margin: 1.2rem auto;
                    font-size: 1.25rem; line-height: 1.9; white-space: pre-wrap; }
       .reader-bottom { display: flex; align-items: center; justify-content: center; gap: 1.2rem; }
       #page-indicator { color: #6b6880; min-width: 8rem; text-align: center; }
-      .modal { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+      #pace-hint { color: #a12; font-size: 0.85rem; }
+      .modal { display: none; position: fixed; inset: 0; z-index: 60; background: rgba(0,0,0,0.45);
                align-items: center; justify-content: center; }
       .modal-card { background: #fff; padding: 1.5rem 1.8rem; border-radius: 14px; max-width: 24rem; text-align: center; }
       .modal-card h2 { margin-top: 0; }
@@ -71,6 +73,7 @@
     <div id="reader" class="reader">
       <header class="reader-top">
         <span id="reader-title"></span>
+        <span id="reader-timer"></span>
         <button id="reader-close">Close book</button>
       </header>
       <div id="page-text" class="page-text"></div>
@@ -78,6 +81,7 @@
         <button id="prev-page">‹ Prev</button>
         <span id="page-indicator"></span>
         <button id="next-page">Next ›</button>
+        <span id="pace-hint"></span>
       </footer>
     </div>
 

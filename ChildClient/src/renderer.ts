@@ -1,7 +1,7 @@
 // Plain renderer script (no imports/exports) so it loads directly via <script>.
 interface PairedChild { id: string; name: string; family_code: string; reading_level: string }
 interface StatusResult { paired: boolean; child?: PairedChild }
-interface TickData { remaining: number; extra: number; phase: string }
+interface TickData { remaining: number; extra: number; phase: string; paused?: boolean }
 interface AssignedBook { id: string; title: string; author: string; level: string; total_pages: number }
 interface ChildApi {
   pair(code: string): Promise<{ ok: boolean; error?: string }>;
@@ -14,6 +14,7 @@ interface ChildApi {
   startTimer(childId: string): Promise<{ ok: boolean; requiredMinutes?: number }>;
   continueReading(): Promise<{ ok: boolean }>;
   leave(): Promise<{ ok: boolean }>;
+  setReadingActive(active: boolean): Promise<{ ok: boolean }>;
   onTick(cb: (d: TickData) => void): void;
   onTimeUp(cb: (d: { extra: number }) => void): void;
 }
@@ -39,11 +40,15 @@ function boot(): void {
   // Live clock display, driven by ticks from the main process.
   api.onTick((d) => {
     if (d.phase === 'reading') {
-      el('timer').textContent = `Reading time left: ${mmss(d.remaining)}`;
+      el('timer').textContent = d.paused
+        ? `Paused — open a book to read (time left: ${mmss(d.remaining)})`
+        : `Reading time left: ${mmss(d.remaining)}`;
       el('bonus').textContent = '';
+      el('reader-timer').textContent = d.paused ? `⏸ ${mmss(d.remaining)} left` : `⏱ ${mmss(d.remaining)} left`;
     } else {
-      el('timer').textContent = 'Reading quota complete ✓';
+      el('timer').textContent = d.paused ? 'Quota complete ✓ — open a book for bonus time' : 'Reading quota complete ✓';
       el('bonus').textContent = `Bonus reading earned: +${mmss(d.extra)}`;
+      el('reader-timer').textContent = d.paused ? `⏸ bonus +${mmss(d.extra)}` : `★ bonus +${mmss(d.extra)}`;
     }
   });
 
@@ -69,6 +74,35 @@ function boot(): void {
   let pages: string[] = [];
   let pageIndex = 0;
 
+  // ----- Verified-reading gate (Step 6) -----
+  // We report to the main process whether the child is genuinely reading: a book
+  // is open, they have been active within the last minute, and they are not
+  // skimming (flipping pages faster than a person could read). The main process
+  // additionally requires the window to be focused before it credits the time.
+  const IDLE_MS = 60_000;
+  const MIN_PAGE_SECONDS = 3;
+  const SKIM_PENALTY_MS = 4_000;
+  let readerOpen = false;
+  let lastActivity = Date.now();
+  let pageShownAt = Date.now();
+  let skimUntil = 0;
+  let reportedActive = false;
+
+  function reportReading(active: boolean): void {
+    if (active === reportedActive) return;
+    reportedActive = active;
+    api!.setReadingActive(active).catch(() => undefined);
+  }
+  const markActivity = (): void => { lastActivity = Date.now(); };
+  for (const ev of ['mousemove', 'keydown', 'click', 'scroll', 'wheel']) {
+    window.addEventListener(ev, markActivity, { passive: true });
+  }
+  window.setInterval(() => {
+    const idle = Date.now() - lastActivity > IDLE_MS;
+    const skimming = Date.now() < skimUntil;
+    reportReading(readerOpen && !idle && !skimming);
+  }, 1000);
+
   // Split book text into reader pages. DESIGN CHOICE (yours to tune): this
   // breaks on whole words at ~1400 characters so no word is ever cut in half.
   // You could instead paginate by paragraph, by the book's own page markers,
@@ -89,6 +123,7 @@ function boot(): void {
     el('page-text').textContent = pages[pageIndex] ?? '';
     el('page-indicator').textContent = `Page ${pageIndex + 1} of ${pages.length}`;
     el('page-text').scrollTop = 0;
+    pageShownAt = Date.now();
     (el('prev-page') as HTMLButtonElement).disabled = pageIndex === 0;
     (el('next-page') as HTMLButtonElement).disabled = pageIndex >= pages.length - 1;
   }
@@ -101,8 +136,12 @@ function boot(): void {
         pages = paginate(r.text, 1400);
         pageIndex = 0;
         el('reader-title').textContent = book.title;
+        el('pace-hint').textContent = '';
         renderPage();
         el('reader').classList.add('open');
+        readerOpen = true;
+        markActivity();
+        reportReading(true);
         setStatus(`Reading “${book.title}”.`);
       })
       .catch((e) => fail('Open book', e));
@@ -130,9 +169,24 @@ function boot(): void {
       .catch((e) => fail('Library', e));
   }
 
-  (el('reader-close') as HTMLButtonElement).onclick = (): void => { el('reader').classList.remove('open'); };
+  (el('reader-close') as HTMLButtonElement).onclick = (): void => {
+    el('reader').classList.remove('open');
+    readerOpen = false;
+    reportReading(false);
+  };
   (el('prev-page') as HTMLButtonElement).onclick = (): void => { if (pageIndex > 0) { pageIndex--; renderPage(); } };
-  (el('next-page') as HTMLButtonElement).onclick = (): void => { if (pageIndex < pages.length - 1) { pageIndex++; renderPage(); } };
+  (el('next-page') as HTMLButtonElement).onclick = (): void => {
+    if (pageIndex >= pages.length - 1) return;
+    const secs = (Date.now() - pageShownAt) / 1000;
+    if (secs < MIN_PAGE_SECONDS) {
+      skimUntil = Date.now() + SKIM_PENALTY_MS; // too fast → stop crediting briefly
+      el('pace-hint').textContent = 'Slow down — read the page before turning.';
+    } else {
+      el('pace-hint').textContent = '';
+    }
+    pageIndex++;
+    renderPage();
+  };
 
   function refresh(): void {
     setStatus('Checking pairing status…');

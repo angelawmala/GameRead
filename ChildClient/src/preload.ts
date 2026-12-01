@@ -19,6 +19,7 @@ contextBridge.exposeInMainWorld('child', {
   startTimer: (childId: string) => ipcRenderer.invoke('timer:start', childId),
   continueReading: () => ipcRenderer.invoke('timer:continue'),
   leave: () => ipcRenderer.invoke('timer:leave'),
+  setReadingActive: (active: boolean) => ipcRenderer.invoke('reading:setActive', active),
   onTick: (cb: (d: { remaining: number; extra: number; phase: string }) => void) =>
     ipcRenderer.on('timer:tick', (_e, d) => cb(d)),
   onTimeUp: (cb: (d: { extra: number }) => void) =>

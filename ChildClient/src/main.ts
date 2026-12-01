@@ -195,8 +195,19 @@ interface Countdown {
 }
 let countdown: Countdown | null = null;
 
+// "Verified reading" gate (Step 6): the clock only advances while the child is
+// actually reading — the reader is open, the window is focused, and the child
+// has not gone idle. The renderer reports the reader/idle part; focus is checked
+// here so the time cannot be earned with the app in the background.
+let readingActive = false;
+
+function isCrediting(): boolean {
+  return readingActive && (mainWindow?.isFocused() ?? false);
+}
+
 function stopTimer(): void {
   if (countdown) { clearInterval(countdown.timer); countdown = null; }
+  readingActive = false;
 }
 
 async function getRequiredMinutes(childId: string): Promise<number> {
@@ -206,8 +217,16 @@ async function getRequiredMinutes(childId: string): Promise<number> {
   return typeof m === 'number' ? m : 20;
 }
 
+function emitTick(paused: boolean): void {
+  if (!countdown) return;
+  send('timer:tick', { remaining: countdown.remaining, extra: countdown.extra, phase: countdown.phase, paused });
+}
+
 function tick(): void {
   if (!countdown) return;
+  // Not reading right now → hold the clock and tell the renderer it is paused.
+  if (!isCrediting()) { emitTick(true); return; }
+
   if (countdown.phase === 'reading') {
     countdown.remaining -= 1;
     if (!countdown.notified5 && countdown.remaining === 300) {
@@ -226,7 +245,7 @@ function tick(): void {
   } else {
     countdown.extra += 1;
   }
-  send('timer:tick', { remaining: countdown.remaining, extra: countdown.extra, phase: countdown.phase });
+  emitTick(false);
 }
 
 function reachedQuota(): void {
@@ -251,7 +270,7 @@ ipcMain.handle('timer:start', async (_event, childId: string) => {
     notified5: remaining <= 300,
     notified1: remaining <= 60,
   };
-  send('timer:tick', { remaining, extra: 0, phase: 'reading' });
+  emitTick(!isCrediting());
   if (remaining <= 0) reachedQuota();
   return { ok: true, requiredMinutes: minutes };
 });
@@ -260,7 +279,14 @@ ipcMain.handle('timer:continue', () => {
   if (!countdown || countdown.phase === 'overtime') return { ok: false };
   countdown.phase = 'overtime';
   countdown.timer = setInterval(tick, 1000);
-  send('timer:tick', { remaining: 0, extra: countdown.extra, phase: 'overtime' });
+  emitTick(!isCrediting());
+  return { ok: true };
+});
+
+// Renderer reports whether a book is open and the child is actively reading
+// (not idle). Combined with window focus, this gates whether the clock advances.
+ipcMain.handle('reading:setActive', (_event, active: boolean) => {
+  readingActive = Boolean(active);
   return { ok: true };
 });
 
