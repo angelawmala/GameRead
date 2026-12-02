@@ -193,6 +193,7 @@ ipcMain.handle('pair:signOut', async () => {
 // window exists it will tick only while the child is actively reading.
 interface Countdown {
   childId: string;
+  goal: number;               // total required seconds for this session (fixed)
   remaining: number;          // seconds left until the reading quota is met
   extra: number;              // bonus seconds read past the quota
   phase: 'reading' | 'overtime';
@@ -255,7 +256,10 @@ async function getRequiredMinutes(childId: string): Promise<number> {
 
 function emitTick(paused: boolean): void {
   if (!countdown) return;
-  send('timer:tick', { remaining: countdown.remaining, extra: countdown.extra, phase: countdown.phase, paused });
+  send('timer:tick', {
+    remaining: countdown.remaining, extra: countdown.extra,
+    phase: countdown.phase, paused, goal: countdown.goal,
+  });
 }
 
 function tick(): void {
@@ -305,6 +309,7 @@ ipcMain.handle('timer:start', async (_event, childId: string) => {
   const timer = setInterval(tick, 1000);
   countdown = {
     childId: String(childId),
+    goal: remaining,
     remaining,
     extra: 0,
     phase: 'reading',

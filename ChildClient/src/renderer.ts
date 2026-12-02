@@ -1,9 +1,9 @@
 // Plain renderer script (no imports/exports) so it loads directly via <script>.
 interface PairedChild { id: string; name: string; family_code: string; reading_level: string }
 interface StatusResult { paired: boolean; child?: PairedChild }
-interface TickData { remaining: number; extra: number; phase: string; paused?: boolean }
+interface TickData { remaining: number; extra: number; phase: string; paused?: boolean; goal?: number }
 interface AssignedBook { id: string; title: string; author: string; level: string; total_pages: number }
-interface Wallet { balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number }
+interface Wallet { balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number; total_read_minutes: number; total_earned_minutes: number; daily_cap_minutes: number }
 interface ChildApi {
   pair(code: string): Promise<{ ok: boolean; error?: string }>;
   status(): Promise<StatusResult>;
@@ -50,11 +50,9 @@ function boot(): void {
       el('timer').textContent = d.paused
         ? `Paused — open a book to read (time left: ${mmss(d.remaining)})`
         : `Reading time left: ${mmss(d.remaining)}`;
-      el('bonus').textContent = '';
       el('reader-timer').textContent = d.paused ? `⏸ ${mmss(d.remaining)} left` : `⏱ ${mmss(d.remaining)} left`;
     } else {
       el('timer').textContent = d.paused ? 'Quota complete ✓ — open a book for bonus time' : 'Reading quota complete ✓';
-      el('bonus').textContent = `Bonus reading earned: +${mmss(d.extra)}`;
       el('reader-timer').textContent = d.paused ? `⏸ bonus +${mmss(d.extra)}` : `★ bonus +${mmss(d.extra)}`;
     }
   });
@@ -197,9 +195,15 @@ function boot(): void {
     if (!currentChild) return;
     api!.getWallet(currentChild.id)
       .then((r) => {
-        el('play-balance').textContent = (r.error || !r.wallet)
-          ? 'Play minutes available: —'
-          : `Play minutes available: ${r.wallet.balance_minutes}`;
+        if (r.error || !r.wallet) return;
+        const w = r.wallet;
+        const cap = Math.max(1, w.daily_cap_minutes);
+        const pct = (n: number): string => Math.min(100, Math.round((n / cap) * 100)) + '%';
+        (el('earned-bar') as HTMLElement).style.width = pct(w.today_earned_minutes);
+        el('earned-label').textContent = `${w.today_earned_minutes} / ${w.daily_cap_minutes} min`;
+        (el('avail-bar') as HTMLElement).style.width = pct(w.balance_minutes);
+        el('avail-label').textContent = `${w.balance_minutes} min`;
+        el('total-read').textContent = String(w.total_read_minutes);
       })
       .catch(() => undefined);
   }
