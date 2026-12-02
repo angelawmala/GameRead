@@ -1,7 +1,9 @@
 import { app, BrowserWindow, ipcMain, Notification } from 'electron';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { supabase } from './supabaseClient';
+import { listQueue, enqueueSession, removeSession } from './sessionQueue';
 
 /**
  * Main process. All system access (process control, Supabase tokens, the
@@ -222,12 +224,16 @@ function stopTimer(): void {
 // The server reward engine (start/record/end_session) is the single source of
 // truth for earned minutes. We feed it the verified reading time accrued by the
 // Step-6 gate; it turns that into redeemable play minutes in the wallet.
-interface ReadSession { id: string; childId: string; verifiedSeconds: number; pagesRead: number; currentPage: number; lastRecordAt: number }
+interface ReadSession {
+  id: string; childId: string; bookId: string; startedAt: string;
+  verifiedSeconds: number; pagesRead: number; currentPage: number;
+  lastRecordAt: number; offline: boolean;
+}
 let session: ReadSession | null = null;
 const RECORD_EVERY_S = 20;
 
 async function recordProgress(): Promise<void> {
-  if (!session) return;
+  if (!session || session.offline) return; // offline sessions sync on reconnect
   session.lastRecordAt = Date.now();
   await supabase.rpc('record_progress', {
     p_session: session.id,
@@ -237,14 +243,56 @@ async function recordProgress(): Promise<void> {
   });
 }
 
-async function endReadingSession(): Promise<{ ok: boolean; bonus?: number; error?: string }> {
+async function endReadingSession(): Promise<{ ok: boolean; bonus?: number; queued?: boolean; error?: string }> {
   if (!session) return { ok: true };
-  const sid = session.id;
-  try { await recordProgress(); } catch { /* best-effort final flush */ }
+  const cur = session;
   session = null;
-  const { data, error } = await supabase.rpc('end_session', { p_session: sid, p_ended_by: 'child' });
-  if (error) return { ok: false, error: error.message };
-  return { ok: true, bonus: (data as { bonus_minutes?: number } | null)?.bonus_minutes ?? 0 };
+  const verified = Math.floor(cur.verifiedSeconds / 60);
+
+  if (!cur.offline) {
+    try {
+      await supabase.rpc('record_progress', { p_session: cur.id, p_verified: verified, p_pages: cur.pagesRead, p_page: cur.currentPage });
+      const { data, error } = await supabase.rpc('end_session', { p_session: cur.id, p_ended_by: 'child' });
+      if (error) throw new Error(error.message);
+      void flushQueue();
+      return { ok: true, bonus: (data as { bonus_minutes?: number } | null)?.bonus_minutes ?? 0 };
+    } catch {
+      // Went offline mid-session; fall through and queue it (same id finalizes idempotently).
+    }
+  }
+
+  enqueueSession({
+    id: cur.id, child_id: cur.childId, book_id: cur.bookId,
+    started_at: cur.startedAt, ended_at: new Date().toISOString(),
+    verified_minutes: verified, pages_read: cur.pagesRead,
+  });
+  void flushQueue();
+  return { ok: true, queued: true };
+}
+
+// Drain the offline queue; each upload is idempotent by id, so retries never double-credit.
+let flushing = false;
+async function flushQueue(): Promise<void> {
+  if (flushing) return;
+  flushing = true;
+  let uploaded = 0;
+  try {
+    for (const item of listQueue()) {
+      const { error } = await supabase.rpc('upload_offline_session', {
+        p_id: item.id, p_child: item.child_id, p_book: item.book_id,
+        p_started: item.started_at, p_ended: item.ended_at,
+        p_verified: item.verified_minutes, p_pages: item.pages_read,
+      });
+      if (error) break;           // still offline / failing — keep the rest queued
+      removeSession(item.id);
+      uploaded += 1;
+    }
+  } catch {
+    /* stay queued; try again next time */
+  } finally {
+    flushing = false;
+  }
+  if (uploaded > 0) send('wallet:refresh', { uploaded });
 }
 
 async function getRequiredMinutes(childId: string): Promise<number> {
@@ -270,7 +318,7 @@ function tick(): void {
   // Accrue verified reading toward the server reward session.
   if (session) {
     session.verifiedSeconds += 1;
-    if ((Date.now() - session.lastRecordAt) / 1000 >= RECORD_EVERY_S) void recordProgress();
+    if ((Date.now() - session.lastRecordAt) / 1000 >= RECORD_EVERY_S) void recordProgress().catch(() => undefined);
   }
 
   if (countdown.phase === 'reading') {
@@ -373,11 +421,22 @@ ipcMain.handle('emergency:cancel', () => {
 // Reading session lifecycle (renderer opens/closes a book).
 ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => {
   if (session) return { ok: true, sessionId: session.id };
-  const { data, error } = await supabase.rpc('start_session', { p_child: String(childId), p_book: String(bookId) });
-  if (error) return { ok: false, error: error.message };
-  const id = (data as { id: string }).id;
-  session = { id, childId: String(childId), verifiedSeconds: 0, pagesRead: 1, currentPage: 1, lastRecordAt: Date.now() };
-  return { ok: true, sessionId: id };
+  const common = {
+    childId: String(childId), bookId: String(bookId),
+    verifiedSeconds: 0, pagesRead: 1, currentPage: 1, lastRecordAt: Date.now(),
+  };
+  try {
+    const { data, error } = await supabase.rpc('start_session', { p_child: common.childId, p_book: common.bookId });
+    if (error) throw new Error(error.message);
+    const row = data as { id: string; started_at: string };
+    session = { ...common, id: row.id, startedAt: row.started_at ?? new Date().toISOString(), offline: false };
+    void flushQueue();
+    return { ok: true, sessionId: row.id };
+  } catch {
+    // Offline: run the session locally with a client id; it uploads on reconnect.
+    session = { ...common, id: randomUUID(), startedAt: new Date().toISOString(), offline: true };
+    return { ok: true, sessionId: session.id, offline: true };
+  }
 });
 
 ipcMain.handle('read:progress', (_event, pagesRead: number, currentPage: number) => {
@@ -412,7 +471,11 @@ ipcMain.handle('play:end', async (_event, childId: string) => {
 
 app.setAppUserModelId('com.gameread.child');
 
-void app.whenReady().then(createWindow);
+void app.whenReady().then(async () => {
+  createWindow();
+  try { await ensureAnonSession(); } catch { /* offline — queue flushes later */ }
+  void flushQueue();
+});
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();

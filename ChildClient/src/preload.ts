@@ -20,6 +20,7 @@ contextBridge.exposeInMainWorld('child', {
   getWallet: (childId: string) => ipcRenderer.invoke('wallet:get', childId),
   startPlay: (childId: string, minutes: number) => ipcRenderer.invoke('play:start', childId, minutes),
   endPlay: (childId: string) => ipcRenderer.invoke('play:end', childId),
+  onWalletRefresh: (cb: () => void) => ipcRenderer.on('wallet:refresh', () => cb()),
   verifyParentEditBlocked: (childId: string) => ipcRenderer.invoke('verify:parentEditBlocked', childId),
   signOut: () => ipcRenderer.invoke('pair:signOut'),
 

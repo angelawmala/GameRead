@@ -12,10 +12,11 @@ interface ChildApi {
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
   startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
   readProgress(pagesRead: number, currentPage: number): Promise<{ ok: boolean }>;
-  endReading(): Promise<{ ok: boolean; bonus?: number; error?: string }>;
+  endReading(): Promise<{ ok: boolean; bonus?: number; queued?: boolean; error?: string }>;
   getWallet(childId: string): Promise<{ wallet: Wallet | null; error?: string }>;
   startPlay(childId: string, minutes: number): Promise<{ ok: boolean; error?: string }>;
   endPlay(childId: string): Promise<{ ok: boolean; error?: string }>;
+  onWalletRefresh(cb: () => void): void;
   verifyParentEditBlocked(childId: string): Promise<{ blocked: boolean; rowsChanged?: number; reason?: string }>;
   signOut(): Promise<{ ok: boolean }>;
   startTimer(childId: string): Promise<{ ok: boolean; requiredMinutes?: number }>;
@@ -61,6 +62,9 @@ function boot(): void {
   api.onTimeUp(() => {
     el('timeup-modal').style.display = 'flex';
   });
+
+  // Main finished syncing queued offline sessions → refresh the wallet figures.
+  api.onWalletRefresh(() => refreshWallet());
 
   function showPaired(c: PairedChild): void {
     currentChild = c;
@@ -186,7 +190,11 @@ function boot(): void {
     readerOpen = false;
     reportReading(false);
     api!.endReading()
-      .then((r) => { if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`); refreshWallet(); })
+      .then((r) => {
+        if (r.queued) setStatus('Saved offline — your minutes will sync when you reconnect.');
+        else if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`);
+        refreshWallet();
+      })
       .catch(() => undefined);
   };
 
