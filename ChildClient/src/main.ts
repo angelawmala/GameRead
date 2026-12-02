@@ -4,6 +4,7 @@ import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { supabase } from './supabaseClient';
 import { listQueue, enqueueSession, removeSession } from './sessionQueue';
+import { readMarker, writeMarker, updateMarker, clearMarker, shouldReportCrash } from './shutdownMarker';
 
 /**
  * Main process. All system access (process control, Supabase tokens, the
@@ -218,6 +219,7 @@ function isCrediting(): boolean {
 function stopTimer(): void {
   if (countdown) { clearInterval(countdown.timer); countdown = null; }
   readingActive = false;
+  clearMarker(); // any intentional teardown is a clean exit; a crash never reaches here
 }
 
 // ----- Server reading session + reward loop (Step 7) -----
@@ -346,6 +348,7 @@ function reachedQuota(): void {
   if (!countdown) return;
   // Pause at the quota and ask the child what to do next.
   clearInterval(countdown.timer);
+  updateMarker({ quotaMet: true }); // quota satisfied — a later kill is no longer a bypass
   notify('GameRead', 'Reading time complete. Leave or keep reading for bonus time?');
   send('timer:timeUp', { extra: countdown.extra });
 }
@@ -365,6 +368,8 @@ ipcMain.handle('timer:start', async (_event, childId: string) => {
     notified5: remaining <= 300,
     notified1: remaining <= 60,
   };
+  // Drop a crash marker for the lifetime of this required-reading session.
+  writeMarker({ childId: String(childId), startedAt: new Date().toISOString(), phase: 'reading', quotaMet: remaining <= 0 });
   emitTick(!isCrediting());
   if (remaining <= 0) reachedQuota();
   return { ok: true, requiredMinutes: minutes };
@@ -373,6 +378,7 @@ ipcMain.handle('timer:start', async (_event, childId: string) => {
 ipcMain.handle('timer:continue', () => {
   if (!countdown) return { ok: false };
   countdown.phase = 'overtime';
+  updateMarker({ phase: 'overtime', quotaMet: true });
   clearInterval(countdown.timer); // safe if already stopped; restart bonus accrual
   countdown.timer = setInterval(tick, 1000);
   emitTick(!isCrediting());
@@ -474,8 +480,25 @@ app.setAppUserModelId('com.gameread.child');
 void app.whenReady().then(async () => {
   createWindow();
   try { await ensureAnonSession(); } catch { /* offline — queue flushes later */ }
+  void reportCrashIfAny();
   void flushQueue();
 });
+
+// A marker left behind by a previous run means the app was killed mid-session
+// (Task Manager, power loss, crash) rather than exited cleanly. Report it once,
+// then clear it so it is never reported twice.
+async function reportCrashIfAny(): Promise<void> {
+  const marker = readMarker();
+  if (!marker) return;
+  clearMarker();
+  if (!shouldReportCrash(marker)) return;
+  try {
+    const detail = `Started ${marker.startedAt}, phase ${marker.phase}.`;
+    await supabase.rpc('report_unexpected_shutdown', { p_child: marker.childId, p_detail: detail });
+  } catch {
+    /* offline — the parent simply won't see this one; best-effort by design */
+  }
+}
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
