@@ -100,6 +100,7 @@
         box-shadow: 0 20px 50px -18px var(--navy-faint), 0 4px 12px -6px var(--navy-faint); display: flex; flex-direction: column; gap: 0.7rem; }
       .popover[hidden] { display: none; }
       .pop-name { font-weight: 700; font-size: 1rem; }
+      .pop-divider { border: none; border-top: 1px solid var(--navy-faint); margin: 0.3rem 0; }
       .pop-top { display: flex; align-items: center; gap: 0.7rem; }
       .pop-avatar { width: 48px; height: 48px; border-radius: 999px; border: 2px solid var(--pink);
         display: flex; align-items: center; justify-content: center; font-size: 1.6rem; background: var(--blue-soft); flex: 0 0 auto; }
@@ -112,11 +113,25 @@
         display: flex; align-items: center; justify-content: center; }
       .avatar-opt:hover { border-color: var(--accent); }
       .avatar-opt.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
-      .pin-msg { font-size: 0.8rem; color: var(--danger); min-height: 0.9rem; margin-top: 0.3rem; }
-      .parent-unlocked { display: flex; flex-direction: column; gap: 0.5rem; }
       .pop-code { font-size: 0.85rem; color: var(--navy-soft); display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
       .pop-code strong { font-family: ui-monospace, monospace; letter-spacing: 0.15em; color: var(--navy); font-size: 1rem; }
       .danger-ghost { color: var(--coral-deep); }
+      .badge-list { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+      .badge-chip { display: inline-flex; align-items: center; gap: 0.3rem; background: var(--pink-soft); color: var(--navy);
+        border-radius: 999px; padding: 0.25rem 0.6rem; font-size: 0.8rem; font-weight: 600; }
+      .badge-chip .be { font-size: 1rem; }
+      .badge-empty { color: var(--navy-soft); font-size: 0.82rem; }
+      .badge-celebrate { position: fixed; inset: 0; z-index: 70; display: flex; align-items: center; justify-content: center; background: rgba(11,68,112,0.35); }
+      .badge-celebrate[hidden] { display: none; }
+      .celebrate-card { background: linear-gradient(135deg, var(--coral-soft), var(--pink-soft)); border: 3px solid var(--coral);
+        border-radius: 24px; padding: 2rem 2.6rem; text-align: center; box-shadow: 0 24px 60px -20px var(--navy-faint); }
+      .celebrate-emoji { font-size: 3.5rem; }
+      .celebrate-title { color: var(--coral-deep); font-weight: 800; font-size: 1.3rem; margin-top: 0.3rem; }
+      .celebrate-name { color: var(--navy); font-weight: 700; margin-top: 0.2rem; }
+      @media (prefers-reduced-motion: no-preference) {
+        .celebrate-card { animation: badgePop 0.3s ease; }
+        @keyframes badgePop { from { transform: scale(0.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+      }
 
       /* ===== Two-page reader ===== */
       /* Reading themes = their own surface colour set (not the brand palette). */
@@ -288,18 +303,14 @@
           <div id="avatar-grid" class="avatar-grid"></div>
         </div>
         <div class="pop-field">
-          <span class="pop-label">Grown-up options</span>
-          <div id="parent-locked">
-            <div class="pop-nick-row">
-              <input id="parent-pin" type="password" inputmode="numeric" maxlength="8" placeholder="Parent PIN" />
-              <button id="parent-unlock" class="btn-ghost">Unlock</button>
-            </div>
-            <div id="parent-pin-msg" class="pin-msg"></div>
-          </div>
-          <div id="parent-unlocked" class="parent-unlocked" hidden>
-            <div class="pop-code">Family code <strong id="pop-family-code"></strong></div>
-            <button id="signout" class="btn-ghost danger-ghost">Unpair / sign out</button>
-          </div>
+          <span class="pop-label">My badges</span>
+          <div id="badge-list" class="badge-list"></div>
+        </div>
+        <hr class="pop-divider" />
+        <div class="pop-field">
+          <span class="pop-label">Pairing</span>
+          <div class="pop-code">Family code <strong id="pop-family-code"></strong></div>
+          <button id="signout" class="btn-ghost danger-ghost">Unpair / sign out</button>
         </div>
       </div>
     </main>
@@ -398,8 +409,18 @@
       </div>
     </div>
 
+    <!-- Badge unlock celebration -->
+    <div id="badge-celebrate" class="badge-celebrate" hidden>
+      <div class="celebrate-card">
+        <div id="celebrate-emoji" class="celebrate-emoji">🏅</div>
+        <div class="celebrate-title">New badge!</div>
+        <div id="celebrate-name" class="celebrate-name"></div>
+      </div>
+    </div>
+
     <pre id="status" hidden></pre>
     <script src="./dist/avatars.js"></script>
+    <script src="./dist/badges.js"></script>
     <script src="./dist/renderer.js"></script>
   </body>
 </html>

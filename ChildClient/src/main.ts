@@ -149,13 +149,6 @@ ipcMain.handle('pair:status', async () => {
   return { paired: Boolean(child), child };
 });
 
-// Verify the parent PIN to reveal grown-up controls (no quit, no tamper alert).
-ipcMain.handle('pin:verifyParent', async (_event, childId: string, pin: string) => {
-  const { data, error } = await supabase.rpc('verify_parent_pin', { p_child: String(childId), p_pin: String(pin) });
-  if (error) return { ok: false, error: error.message };
-  return data as { ok: boolean; locked?: boolean; locked_until?: string; attempts_left?: number; no_pin?: boolean };
-});
-
 // The child may set only their avatar + nickname (narrow, owns_child-gated RPC).
 ipcMain.handle('profile:set', async (_event, childId: string, avatarKey: string | null, nickname: string | null) => {
   const { error } = await supabase.rpc('set_child_profile', {
@@ -163,6 +156,13 @@ ipcMain.handle('profile:set', async (_event, childId: string, avatarKey: string 
   });
   if (error) return { ok: false, error: error.message };
   return { ok: true };
+});
+
+// Evaluate + award reading badges (DB computes from verified reading only).
+ipcMain.handle('badges:evaluate', async (_event, childId: string) => {
+  const { data, error } = await supabase.rpc('evaluate_badges', { p_child: String(childId) });
+  if (error) return { ok: false, newly: [], badges: [], error: error.message };
+  return data as { ok: boolean; newly: string[]; badges: string[] };
 });
 
 ipcMain.handle('data:summary', async (_event, childId: string) => {

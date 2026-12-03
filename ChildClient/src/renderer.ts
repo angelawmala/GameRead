@@ -1,6 +1,7 @@
 // Plain renderer script (no imports/exports) so it loads directly via <script>.
 interface PairedChild { id: string; name: string; family_code: string; reading_level: string; avatar_key?: string | null; nickname?: string | null }
 interface AvatarPreset { key: string; emoji: string; color: string }
+interface BadgePreset { key: string; label: string; emoji: string; hint: string }
 interface StatusResult { paired: boolean; child?: PairedChild }
 interface TickData { remaining: number; extra: number; phase: string; paused?: boolean; goal?: number }
 interface AssignedBook {
@@ -18,7 +19,7 @@ interface ChildApi {
   status(): Promise<StatusResult>;
   summary(childId: string): Promise<{ assignments: number; books: number }>;
   setProfile(childId: string, avatarKey: string | null, nickname: string | null): Promise<{ ok: boolean; error?: string }>;
-  verifyParentPin(childId: string, pin: string): Promise<{ ok: boolean; locked?: boolean; attempts_left?: number; no_pin?: boolean; error?: string }>;
+  evaluateBadges(childId: string): Promise<{ ok: boolean; newly: string[]; badges: string[]; error?: string }>;
   assignedBooks(childId: string): Promise<{ books: AssignedBook[]; error?: string }>;
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
   startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
@@ -67,6 +68,48 @@ function boot(): void {
   let currentChild: PairedChild | null = null;
   const AVATARS: AvatarPreset[] = (window as unknown as { GAMEREAD_AVATARS?: AvatarPreset[] }).GAMEREAD_AVATARS || [];
   const avatarFor = (key: string | null | undefined): AvatarPreset | null => AVATARS.find((a) => a.key === key) || null;
+  const BADGES: BadgePreset[] = (window as unknown as { GAMEREAD_BADGES?: BadgePreset[] }).GAMEREAD_BADGES || [];
+  const badgeFor = (key: string): BadgePreset | null => BADGES.find((b) => b.key === key) || null;
+  let celebrateQueue: string[] = [];
+  let celebrating = false;
+
+  function renderBadges(keys: string[]): void {
+    const box = el('badge-list'); box.textContent = '';
+    if (!keys.length) {
+      const e = document.createElement('span'); e.className = 'badge-empty'; e.textContent = 'No badges yet — keep reading!';
+      box.append(e); return;
+    }
+    for (const k of keys) {
+      const b = badgeFor(k); if (!b) continue;
+      const chip = document.createElement('span'); chip.className = 'badge-chip'; chip.title = b.hint;
+      const em = document.createElement('span'); em.className = 'be'; em.textContent = b.emoji;
+      chip.append(em, document.createTextNode(b.label)); box.append(chip);
+    }
+  }
+  function runCelebrations(): void {
+    if (celebrating) return;
+    const next = celebrateQueue.shift();
+    if (!next) return;
+    const b = badgeFor(next);
+    if (!b) { runCelebrations(); return; }
+    celebrating = true;
+    el('celebrate-emoji').textContent = b.emoji;
+    el('celebrate-name').textContent = b.label;
+    (el('badge-celebrate') as HTMLElement).hidden = false;
+    window.setTimeout(() => {
+      (el('badge-celebrate') as HTMLElement).hidden = true; celebrating = false; runCelebrations();
+    }, 2600);
+  }
+  function refreshBadges(): void {
+    if (!currentChild) return;
+    api!.evaluateBadges(currentChild.id)
+      .then((r) => {
+        if (!r.ok) return;
+        renderBadges(r.badges || []);
+        if (r.newly && r.newly.length) { celebrateQueue.push(...r.newly); runCelebrations(); }
+      })
+      .catch(() => undefined);
+  }
 
   // Live clock → header status chip + reader timer. Warn-tone in the last 5 minutes.
   api.onTick((d) => {
@@ -96,6 +139,7 @@ function boot(): void {
     api!.startTimer(c.id).catch((e) => fail('Timer', e));
     loadLibrary(c.id);
     refreshWallet();
+    refreshBadges();
     api!.getPrefs(c.id)
       .then((r) => {
         if (r.prefs) prefs = {
@@ -133,6 +177,7 @@ function boot(): void {
     (el('pop-avatar') as HTMLElement).style.background = bg;
     el('pop-name').textContent = display;
     el('pop-level').textContent = `Level: ${currentChild.reading_level}`;
+    el('pop-family-code').textContent = currentChild.family_code;
     el('welcome-line').textContent = `Welcome back, ${display}`;
     el('welcome-sub').textContent = `Level: ${currentChild.reading_level}`;
     (el('nickname-input') as HTMLInputElement).value = nick;
@@ -432,6 +477,7 @@ function boot(): void {
         else if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`);
         if (currentChild) loadLibrary(currentChild.id);
         refreshWallet();
+        refreshBadges();
       })
       .catch(() => undefined);
   }
@@ -630,43 +676,10 @@ function boot(): void {
     (b as HTMLButtonElement).onclick = (): void => { void api!.requestExit(); };
   });
 
-  // ----- Profile popover (stub; avatar/nickname/badges + PIN-gated controls are Step 4) -----
+  // ----- Profile popover (avatar, nickname, badges, pairing) -----
   const profileBtn = el('profile-btn');
   const pop = el('profile-pop');
-  // Grown-up controls (family code + unpair) stay locked until the parent PIN.
-  function lockParentSection(): void {
-    (el('parent-unlocked') as HTMLElement).hidden = true;
-    (el('parent-locked') as HTMLElement).hidden = false;
-    (el('parent-pin') as HTMLInputElement).value = '';
-    el('parent-pin-msg').textContent = '';
-  }
-  function unlockParent(): void {
-    if (!currentChild) return;
-    const pin = (el('parent-pin') as HTMLInputElement).value;
-    api!.verifyParentPin(currentChild.id, pin)
-      .then((r) => {
-        if (r.ok) {
-          el('pop-family-code').textContent = currentChild!.family_code;
-          (el('parent-locked') as HTMLElement).hidden = true;
-          (el('parent-unlocked') as HTMLElement).hidden = false;
-        } else if (r.locked) {
-          el('parent-pin-msg').textContent = 'Too many tries — locked for a few minutes.';
-        } else {
-          el('parent-pin-msg').textContent = r.attempts_left != null
-            ? `Incorrect PIN — ${r.attempts_left} ${r.attempts_left === 1 ? 'try' : 'tries'} left.`
-            : 'Incorrect PIN.';
-        }
-      })
-      .catch((e) => fail('Verify PIN', e));
-  }
-  (el('parent-unlock') as HTMLButtonElement).onclick = unlockParent;
-  (el('parent-pin') as HTMLInputElement).addEventListener('keydown', (e) => { if (e.key === 'Enter') unlockParent(); });
-  profileBtn.onclick = (e): void => {
-    e.stopPropagation();
-    const willOpen = (pop as HTMLElement).hidden;
-    (pop as HTMLElement).hidden = !willOpen;
-    if (willOpen) lockParentSection();
-  };
+  profileBtn.onclick = (e): void => { e.stopPropagation(); (pop as HTMLElement).hidden = !(pop as HTMLElement).hidden; };
   document.addEventListener('click', (e) => {
     const target = e.target as Node;
     if (!(pop as HTMLElement).hidden && !pop.contains(target) && target !== profileBtn) (pop as HTMLElement).hidden = true;
@@ -677,6 +690,9 @@ function boot(): void {
   buildAvatarGrid();
   (el('nickname-save') as HTMLButtonElement).onclick = (): void => {
     saveProfile(currentChild?.avatar_key ?? null, (el('nickname-input') as HTMLInputElement).value);
+  };
+  (el('badge-celebrate') as HTMLElement).onclick = (): void => {
+    (el('badge-celebrate') as HTMLElement).hidden = true; celebrating = false; runCelebrations();
   };
 
   // ----- Leave / Continue dialog -----

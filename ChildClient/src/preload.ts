@@ -11,7 +11,7 @@ contextBridge.exposeInMainWorld('child', {
   status: () => ipcRenderer.invoke('pair:status'),
   summary: (childId: string) => ipcRenderer.invoke('data:summary', childId),
   setProfile: (childId: string, avatarKey: string | null, nickname: string | null) => ipcRenderer.invoke('profile:set', childId, avatarKey, nickname),
-  verifyParentPin: (childId: string, pin: string) => ipcRenderer.invoke('pin:verifyParent', childId, pin),
+  evaluateBadges: (childId: string) => ipcRenderer.invoke('badges:evaluate', childId),
   assignedBooks: (childId: string) => ipcRenderer.invoke('books:assigned', childId),
   bookContent: (bookId: string) => ipcRenderer.invoke('books:content', bookId),
 
