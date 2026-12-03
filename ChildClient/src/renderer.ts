@@ -37,6 +37,9 @@ interface ChildApi {
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
   getPrefs(childId: string): Promise<{ prefs: DisplayPrefs | null; error?: string }>;
   savePrefs(childId: string, prefs: DisplayPrefs): Promise<{ ok: boolean; error?: string }>;
+  listBookmarks(childId: string, bookId: string): Promise<{ offsets: number[]; error?: string }>;
+  addBookmark(childId: string, bookId: string, offset: number): Promise<{ ok: boolean; error?: string }>;
+  removeBookmark(childId: string, bookId: string, offset: number): Promise<{ ok: boolean; error?: string }>;
 }
 interface DisplayPrefs { theme: string; layout: string; alignment: string; text_size: number; zoom: number; dyslexia: boolean }
 
@@ -133,6 +136,9 @@ function boot(): void {
   // ----- Two-page reader -----
   let bookText = '';
   let colPages: string[] = [];   // each string fills exactly one page column
+  let pageStarts: number[] = []; // char offset in bookText where each page begins
+  let currentBookId = '';
+  let bookmarks: number[] = [];  // bookmarked char offsets for the open book
   let spreadIndex = 0;           // a spread shows colPages[2i] and colPages[2i+1]
   let maxPageReached = 1;
   let spreadShownAt = Date.now();
@@ -186,13 +192,15 @@ function boot(): void {
     const measure = el('page-measure');
     const sample = el('page-left');
     const w = sample.clientWidth, h = sample.clientHeight;
-    if (w < 10 || h < 10) return [text]; // not laid out yet; fail safe
+    if (w < 10 || h < 10) { pageStarts = [0]; return [text]; } // not laid out yet; fail safe
     measure.style.width = w + 'px';
     measure.style.height = h + 'px';
     const out: string[] = [];
+    const starts: number[] = [];
     let start = 0;
     const n = text.length;
     while (start < n) {
+      starts.push(start); // char offset where this page begins (stable bookmark anchor)
       // Cap the search window: a page holds at most MAX_PAGE_CHARS, so we never
       // lay out a huge slice just to measure it.
       let lo = start + 1, hi = Math.min(n, start + MAX_PAGE_CHARS), fit = start + 1;
@@ -211,6 +219,7 @@ function boot(): void {
       if (out.length > 8000) break; // safety for pathological input
     }
     measure.textContent = '';
+    pageStarts = starts.length ? starts : [0];
     return out.length ? out : ['(This book is empty.)'];
   }
 
@@ -244,6 +253,7 @@ function boot(): void {
     (el('arrow-left') as HTMLButtonElement).disabled = atStart;
     (el('next-page') as HTMLButtonElement).disabled = atEnd;
     (el('arrow-right') as HTMLButtonElement).disabled = atEnd;
+    updateBookmarkActive();
   }
 
   function showSkimHint(): void {
@@ -279,6 +289,7 @@ function boot(): void {
       .then((r) => {
         if (r.error || !r.text) { setStatus('Could not open book: ' + (r.error ?? 'no content')); return; }
         bookText = r.text.replace(/\r\n/g, '\n');
+        currentBookId = book.id; bookmarks = [];
         el('reader-title').textContent = book.title;
         (el('skim-hint') as HTMLElement).hidden = true;
         el('reader').classList.add('open');
@@ -304,6 +315,7 @@ function boot(): void {
           requestAnimationFrame(() => layoutWhenReady());
         }
         api!.startReading(currentChild!.id, book.id).catch((e) => fail('Start reading', e));
+        void reloadBookmarks();
         setStatus(`Reading “${book.title}”.`);
       })
       .catch((e) => fail('Open book', e));
@@ -406,6 +418,81 @@ function boot(): void {
       .catch(() => undefined);
   }
 
+  // ----- Bookmarks -----
+  function pageForOffset(o: number): number {
+    let p = 0;
+    for (let i = 0; i < pageStarts.length; i++) { if (pageStarts[i] <= o) p = i; else break; }
+    return p;
+  }
+  function visibleRange(): [number, number] {
+    if (prefs.layout === 'scrollable') {
+      const sv = el('scroll-view');
+      const denom = Math.max(1, sv.scrollHeight - sv.clientHeight);
+      const top = Math.round((sv.scrollTop / denom) * bookText.length);
+      const span = Math.round((sv.clientHeight / Math.max(1, sv.scrollHeight)) * bookText.length);
+      return [top, top + Math.max(1, span)];
+    }
+    const li = spreadIndex * 2;
+    return [pageStarts[li] ?? 0, pageStarts[li + 2] ?? bookText.length];
+  }
+  function jumpToOffset(o: number): void {
+    if (prefs.layout === 'scrollable') {
+      const sv = el('scroll-view');
+      sv.scrollTop = (o / Math.max(1, bookText.length)) * Math.max(0, sv.scrollHeight - sv.clientHeight);
+    } else {
+      spreadIndex = Math.min(Math.floor(pageForOffset(o) / 2), spreadCount() - 1);
+      renderSpread();
+    }
+  }
+  function updateBookmarkActive(): void {
+    const [s, e] = visibleRange();
+    el('btn-bookmark').classList.toggle('active', bookmarks.some((o) => o >= s && o < e));
+  }
+  function updateBookmarkUI(): void {
+    updateBookmarkActive();
+    if (!(el('bookmark-list') as HTMLElement).hidden) renderBookmarkList();
+  }
+  function reloadBookmarks(): Promise<void> {
+    if (!currentChild || !currentBookId) return Promise.resolve();
+    return api!.listBookmarks(currentChild.id, currentBookId)
+      .then((r) => { bookmarks = r.offsets || []; updateBookmarkUI(); }).catch(() => undefined);
+  }
+  function toggleBookmark(): void {
+    if (!currentChild || !currentBookId) return;
+    const [s, e] = visibleRange();
+    const here = bookmarks.filter((o) => o >= s && o < e);
+    if (here.length) {
+      Promise.all(here.map((o) => api!.removeBookmark(currentChild!.id, currentBookId, o))).then(reloadBookmarks).catch(() => undefined);
+    } else {
+      api!.addBookmark(currentChild.id, currentBookId, s).then(reloadBookmarks).catch(() => undefined);
+    }
+  }
+  function renderBookmarkList(): void {
+    const box = el('bookmark-list'); box.textContent = '';
+    const [s, e] = visibleRange();
+    const bookmarkedHere = bookmarks.some((o) => o >= s && o < e);
+    const toggleRow = document.createElement('button');
+    toggleRow.className = 'bm-jump'; toggleRow.style.fontWeight = '700';
+    toggleRow.textContent = bookmarkedHere ? '✓ Remove bookmark here' : '➕ Bookmark this spot';
+    toggleRow.onclick = (): void => toggleBookmark();
+    box.append(toggleRow);
+    if (!bookmarks.length) {
+      const em = document.createElement('div'); em.className = 'bm-empty'; em.textContent = 'No bookmarks yet.';
+      box.append(em); return;
+    }
+    bookmarks.forEach((o) => {
+      const row = document.createElement('div'); row.className = 'bm-item';
+      const jump = document.createElement('button'); jump.className = 'bm-jump'; jump.type = 'button';
+      const p = pageForOffset(o);
+      const snippet = (colPages[p] ?? bookText.slice(o, o + 40)).trim().replace(/\s+/g, ' ').slice(0, 30);
+      jump.textContent = `p.${p + 1} · ${snippet}…`;
+      jump.onclick = (): void => { jumpToOffset(o); (el('bookmark-list') as HTMLElement).hidden = true; };
+      const del = document.createElement('button'); del.className = 'bm-del'; del.textContent = '✕'; del.title = 'Remove bookmark';
+      del.onclick = (): void => { if (currentChild) void api!.removeBookmark(currentChild.id, currentBookId, o).then(reloadBookmarks); };
+      row.append(jump, del); box.append(row);
+    });
+  }
+
   // ----- Reader controls -----
   (el('reader-close') as HTMLButtonElement).onclick = closeReader;
   (el('prev-page') as HTMLButtonElement).onclick = goPrev;
@@ -414,7 +501,12 @@ function boot(): void {
   (el('arrow-right') as HTMLButtonElement).onclick = goNext;
   (el('btn-fullscreen') as HTMLButtonElement).onclick = (): void => { void api!.toggleFullscreen(); }; // the OS resize event re-lays out
   (el('btn-reader-size') as HTMLButtonElement).onclick = (): void => { el('reader').classList.toggle('cozy'); relayout(); };
-  (el('btn-bookmark') as HTMLButtonElement).onclick = (): void => showSkimMsg('Bookmarks arrive in the next update.');
+  (el('btn-bookmark') as HTMLButtonElement).onclick = (e): void => {
+    e.stopPropagation();
+    const box = el('bookmark-list') as HTMLElement;
+    box.hidden = !box.hidden;
+    if (!box.hidden) renderBookmarkList();
+  };
 
   // ----- Display settings panel -----
   (el('btn-display') as HTMLButtonElement).onclick = (): void => {
@@ -436,11 +528,6 @@ function boot(): void {
   (el('zoom-down') as HTMLButtonElement).onclick = (): void => { prefs.zoom = Math.max(75, prefs.zoom - 10); applyPrefs(true); persistPrefs(); };
   (el('zoom-reset') as HTMLButtonElement).onclick = (): void => { prefs.zoom = 100; applyPrefs(true); persistPrefs(); };
   (el('dyslexia-toggle') as HTMLInputElement).onchange = (e): void => { prefs.dyslexia = (e.target as HTMLInputElement).checked; applyPrefs(true); persistPrefs(); };
-  function showSkimMsg(msg: string): void {
-    const hint = el('skim-hint'); hint.textContent = msg; (hint as HTMLElement).hidden = false;
-    window.clearTimeout(skimTimer);
-    skimTimer = window.setTimeout(() => { (hint as HTMLElement).hidden = true; hint.textContent = 'Take your time — read the page before turning. 📖'; }, 2500);
-  }
 
   window.addEventListener('keydown', (e) => {
     if (!readerOpen) return;
@@ -449,6 +536,11 @@ function boot(): void {
   });
   let resizeTimer = 0;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(relayout, 150); });
+  el('scroll-view').addEventListener('scroll', () => updateBookmarkActive(), { passive: true });
+  document.addEventListener('click', (e) => {
+    const box = el('bookmark-list') as HTMLElement;
+    if (!box.hidden && !box.contains(e.target as Node) && !el('btn-bookmark').contains(e.target as Node)) box.hidden = true;
+  });
 
   function refresh(): void {
     setStatus('Checking pairing status…');

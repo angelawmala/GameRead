@@ -459,6 +459,30 @@ ipcMain.handle('prefs:save', async (_event, childId: string, prefs: Record<strin
   return { ok: true };
 });
 
+// ----- Bookmarks (per child + book, anchored to a character offset) -----
+ipcMain.handle('bookmarks:list', async (_event, childId: string, bookId: string) => {
+  const { data, error } = await supabase
+    .from('bookmarks').select('char_offset').eq('child_id', String(childId)).eq('book_id', String(bookId))
+    .order('char_offset', { ascending: true });
+  if (error) return { offsets: [], error: error.message };
+  return { offsets: (data ?? []).map((b) => (b as { char_offset: number }).char_offset) };
+});
+
+ipcMain.handle('bookmarks:add', async (_event, childId: string, bookId: string, offset: number) => {
+  const { error } = await supabase.from('bookmarks')
+    .upsert({ child_id: String(childId), book_id: String(bookId), char_offset: Math.max(0, Math.floor(offset)) },
+      { onConflict: 'child_id,book_id,char_offset', ignoreDuplicates: true });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+});
+
+ipcMain.handle('bookmarks:remove', async (_event, childId: string, bookId: string, offset: number) => {
+  const { error } = await supabase.from('bookmarks').delete()
+    .eq('child_id', String(childId)).eq('book_id', String(bookId)).eq('char_offset', Math.floor(offset));
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+});
+
 // Reading session lifecycle (renderer opens/closes a book).
 ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => {
   if (session) return { ok: true, sessionId: session.id };

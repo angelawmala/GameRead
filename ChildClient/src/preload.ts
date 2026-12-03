@@ -45,4 +45,9 @@ contextBridge.exposeInMainWorld('child', {
   // Per-child reader display preferences.
   getPrefs: (childId: string) => ipcRenderer.invoke('prefs:get', childId),
   savePrefs: (childId: string, prefs: unknown) => ipcRenderer.invoke('prefs:save', childId, prefs),
+
+  // Bookmarks (per child + book).
+  listBookmarks: (childId: string, bookId: string) => ipcRenderer.invoke('bookmarks:list', childId, bookId),
+  addBookmark: (childId: string, bookId: string, offset: number) => ipcRenderer.invoke('bookmarks:add', childId, bookId, offset),
+  removeBookmark: (childId: string, bookId: string, offset: number) => ipcRenderer.invoke('bookmarks:remove', childId, bookId, offset),
 });
