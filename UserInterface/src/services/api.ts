@@ -27,6 +27,8 @@ export interface GameReadApi {
     get(id: string): Promise<Child>;
     add(input: { name: string; age_band: AgeBand; reading_level: ReadingLevel }): Promise<Child>;
     update(id: string, patch: Partial<Pick<Child, 'name' | 'age_band' | 'reading_level'>>): Promise<Child>;
+    /** Clear the child-chosen avatar + nickname (parent reset). */
+    resetProfile(id: string): Promise<void>;
     remove(id: string): Promise<void>;
   };
 

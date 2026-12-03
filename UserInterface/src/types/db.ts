@@ -28,6 +28,10 @@ export interface Child {
   family_code: string;
   device_name: string | null;
   last_active: ISODate | null;
+  /** Child-chosen preset avatar key (see design-tokens/avatars). */
+  avatar_key: string | null;
+  /** Child-chosen display nickname; the parent's `name` stays canonical. */
+  nickname: string | null;
 }
 
 export type CoverMotif = 'hat' | 'notebook' | 'planet' | 'plain';

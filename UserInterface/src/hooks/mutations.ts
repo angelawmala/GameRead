@@ -25,6 +25,7 @@ export const useSignOut = () => useApiMutation(() => api.auth.signOut());
 // children
 export const useAddChild = () => useApiMutation((i: Parameters<A['children']['add']>[0]) => api.children.add(i));
 export const useRemoveChild = () => useApiMutation((id: string) => api.children.remove(id));
+export const useResetChildProfile = () => useApiMutation((id: string) => api.children.resetProfile(id));
 
 // books / assignments
 export const useAddBook = () => useApiMutation((v: { input: Parameters<A['books']['add']>[0]; file: File }) => api.books.add(v.input, v.file));

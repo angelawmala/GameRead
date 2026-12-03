@@ -1,6 +1,6 @@
 import { useNavigate } from 'react-router-dom';
 import { Plus, Clock, BookOpen, AlertTriangle } from 'lucide-react';
-import { Card, Button, StatusChip, Duration } from '@/components/ui';
+import { Card, Button, StatusChip, Duration, Avatar } from '@/components/ui';
 import { useActiveChild } from '@/hooks/useActiveChild';
 import { useCurrentUser, useStats, useLiveState, useAlerts, useAssignments, useBooks } from '@/hooks/queries';
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip } from 'recharts';
@@ -27,13 +27,15 @@ export function DashboardPage() {
       {/* Top bar / child switcher */}
       <div className="flex flex-col gap-4 rounded-card bg-white p-6 shadow-window sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue/20 text-lg font-bold text-navy">
-            {child?.name ? child.name.substring(0, 2).toUpperCase() : 'CH'}
-          </div>
+          {child
+            ? <Avatar name={child.name} avatarKey={child.avatar_key} size={48} className="border-2 border-pink" />
+            : <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue/20 text-lg font-bold text-navy">CH</div>}
           <div>
             <h1 className="text-2xl font-semibold text-navy">Welcome back, {user?.username ?? 'Parent'}</h1>
             <p className="text-sm text-navy-soft">
-              {child ? `Monitoring ${child.name} • Level: ${child.reading_level}` : 'Add a child in My Family to get started.'}
+              {child ? (
+                <>Monitoring {child.name}{child.nickname ? <span className="text-navy"> · “{child.nickname}”</span> : null} • Level: {child.reading_level}</>
+              ) : 'Add a child in My Family to get started.'}
             </p>
           </div>
         </div>

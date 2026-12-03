@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { UserPlus, Trash2 } from 'lucide-react';
-import { Card, Button, Input, Select, Modal, ConfirmDialog, StatusChip, DataState, useToast } from '@/components/ui';
+import { Card, Button, Input, Select, Modal, ConfirmDialog, StatusChip, DataState, Avatar, useToast } from '@/components/ui';
 import { useChildren, useLiveState, useWallet } from '@/hooks/queries';
-import { useAddChild, useRemoveChild } from '@/hooks/mutations';
+import { useAddChild, useRemoveChild, useResetChildProfile } from '@/hooks/mutations';
 import type { AgeBand, Child, ReadingLevel } from '@/types/db';
 
 const AGE_BANDS = [
@@ -16,17 +16,21 @@ const LEVELS = [
 ];
 
 function ChildCard({ child, onRemove }: { child: Child; onRemove: () => void }) {
+  const toast = useToast();
   const { data: live } = useLiveState(child.id);
   const { data: wallet } = useWallet(child.id);
+  const resetProfile = useResetChildProfile();
+  const hasCustomProfile = Boolean(child.avatar_key || child.nickname);
   return (
     <Card className="space-y-4 bg-white p-6 shadow-window">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-12 w-12 items-center justify-center rounded-full bg-blue/20 text-lg font-bold text-navy">
-            {child.name.substring(0, 2).toUpperCase()}
-          </div>
+          <Avatar name={child.name} avatarKey={child.avatar_key} size={48} className="border-2 border-pink" />
           <div>
-            <h2 className="text-lg font-semibold text-navy">{child.name}</h2>
+            <h2 className="text-lg font-semibold text-navy">
+              {child.name}
+              {child.nickname ? <span className="ml-1 text-sm font-normal text-navy-soft">· “{child.nickname}”</span> : null}
+            </h2>
             <p className="text-xs text-navy-soft">Reading level: {child.reading_level}</p>
           </div>
         </div>
@@ -44,7 +48,16 @@ function ChildCard({ child, onRemove }: { child: Child; onRemove: () => void }) 
         </div>
       </div>
 
-      <div className="flex items-center justify-end border-t border-navy/10 pt-2">
+      <div className="flex items-center justify-between border-t border-navy/10 pt-2">
+        {hasCustomProfile ? (
+          <Button variant="ghost" className="h-9 text-xs" loading={resetProfile.isPending}
+            onClick={() => resetProfile.mutate(child.id, {
+              onSuccess: () => toast.success('Avatar & nickname reset.'),
+              onError: (e) => toast.error(e.message),
+            })}>
+            Reset avatar &amp; nickname
+          </Button>
+        ) : <span />}
         <Button variant="ghost" className="h-9 text-xs text-danger" onClick={onRemove} aria-label={`Remove ${child.name}`}>
           <Trash2 className="mr-1.5 h-3.5 w-3.5" /> Remove
         </Button>

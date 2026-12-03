@@ -171,31 +171,37 @@ export type Database = {
       children: {
         Row: {
           age_band: string
+          avatar_key: string | null
           device_name: string | null
           family_code: string
           id: string
           last_active: string | null
           name: string
+          nickname: string | null
           parent_id: string
           reading_level: string
         }
         Insert: {
           age_band: string
+          avatar_key?: string | null
           device_name?: string | null
           family_code?: string
           id?: string
           last_active?: string | null
           name: string
+          nickname?: string | null
           parent_id: string
           reading_level: string
         }
         Update: {
           age_band?: string
+          avatar_key?: string | null
           device_name?: string | null
           family_code?: string
           id?: string
           last_active?: string | null
           name?: string
+          nickname?: string | null
           parent_id?: string
           reading_level?: string
         }
@@ -489,6 +495,7 @@ export type Database = {
       }
       email_for_identifier: { Args: { p_identifier: string }; Returns: string }
       set_exit_pin: { Args: { p_child: string; p_pin: string }; Returns: undefined }
+      set_child_profile: { Args: { p_child: string; p_avatar_key: string | null; p_nickname: string | null }; Returns: Json }
       exit_pin_is_set: { Args: { p_child: string }; Returns: boolean }
       verify_exit_pin: { Args: { p_child: string; p_pin: string }; Returns: Json }
       get_wallet: {

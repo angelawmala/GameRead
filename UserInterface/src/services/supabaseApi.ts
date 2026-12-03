@@ -150,6 +150,9 @@ export const supabaseApi: GameReadApi = {
       fail(error);
       return data as Child;
     },
+    async resetProfile(id) {
+      fail((await supabase.rpc('set_child_profile', { p_child: id, p_avatar_key: null, p_nickname: null })).error);
+    },
     async remove(id) {
       fail((await supabase.from('children').delete().eq('id', id)).error);
     },
