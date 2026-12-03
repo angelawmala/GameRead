@@ -18,6 +18,7 @@ interface ChildApi {
   status(): Promise<StatusResult>;
   summary(childId: string): Promise<{ assignments: number; books: number }>;
   setProfile(childId: string, avatarKey: string | null, nickname: string | null): Promise<{ ok: boolean; error?: string }>;
+  verifyParentPin(childId: string, pin: string): Promise<{ ok: boolean; locked?: boolean; attempts_left?: number; no_pin?: boolean; error?: string }>;
   assignedBooks(childId: string): Promise<{ books: AssignedBook[]; error?: string }>;
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
   startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
@@ -632,7 +633,40 @@ function boot(): void {
   // ----- Profile popover (stub; avatar/nickname/badges + PIN-gated controls are Step 4) -----
   const profileBtn = el('profile-btn');
   const pop = el('profile-pop');
-  profileBtn.onclick = (e): void => { e.stopPropagation(); (pop as HTMLElement).hidden = !(pop as HTMLElement).hidden; };
+  // Grown-up controls (family code + unpair) stay locked until the parent PIN.
+  function lockParentSection(): void {
+    (el('parent-unlocked') as HTMLElement).hidden = true;
+    (el('parent-locked') as HTMLElement).hidden = false;
+    (el('parent-pin') as HTMLInputElement).value = '';
+    el('parent-pin-msg').textContent = '';
+  }
+  function unlockParent(): void {
+    if (!currentChild) return;
+    const pin = (el('parent-pin') as HTMLInputElement).value;
+    api!.verifyParentPin(currentChild.id, pin)
+      .then((r) => {
+        if (r.ok) {
+          el('pop-family-code').textContent = currentChild!.family_code;
+          (el('parent-locked') as HTMLElement).hidden = true;
+          (el('parent-unlocked') as HTMLElement).hidden = false;
+        } else if (r.locked) {
+          el('parent-pin-msg').textContent = 'Too many tries — locked for a few minutes.';
+        } else {
+          el('parent-pin-msg').textContent = r.attempts_left != null
+            ? `Incorrect PIN — ${r.attempts_left} ${r.attempts_left === 1 ? 'try' : 'tries'} left.`
+            : 'Incorrect PIN.';
+        }
+      })
+      .catch((e) => fail('Verify PIN', e));
+  }
+  (el('parent-unlock') as HTMLButtonElement).onclick = unlockParent;
+  (el('parent-pin') as HTMLInputElement).addEventListener('keydown', (e) => { if (e.key === 'Enter') unlockParent(); });
+  profileBtn.onclick = (e): void => {
+    e.stopPropagation();
+    const willOpen = (pop as HTMLElement).hidden;
+    (pop as HTMLElement).hidden = !willOpen;
+    if (willOpen) lockParentSection();
+  };
   document.addEventListener('click', (e) => {
     const target = e.target as Node;
     if (!(pop as HTMLElement).hidden && !pop.contains(target) && target !== profileBtn) (pop as HTMLElement).hidden = true;
