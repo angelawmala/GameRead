@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Notification } from 'electron';
+import { app, BrowserWindow, ipcMain, Notification, Menu } from 'electron';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -40,9 +40,11 @@ let emergencyWin: BrowserWindow | null = null;
 let allowQuit = false;
 
 function createWindow(): void {
+  Menu.setApplicationMenu(null); // no native File/Edit/View menu bar
   const win = new BrowserWindow({
-    width: 880,
-    height: 600,
+    width: 1280,
+    height: 800,
+    autoHideMenuBar: true,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -151,15 +153,11 @@ ipcMain.handle('data:summary', async (_event, childId: string) => {
 // The child may only open books assigned to them; content is pulled from the
 // book-files Storage bucket, which RLS scopes to the child's family.
 ipcMain.handle('books:assigned', async (_event, childId: string) => {
-  const { data: asgs, error: ae } = await supabase
-    .from('assignments').select('book_id').eq('child_id', String(childId));
-  if (ae) return { books: [], error: ae.message };
-  const ids = Array.from(new Set((asgs ?? []).map((a) => (a as { book_id: string }).book_id)));
-  if (ids.length === 0) return { books: [] };
-  const { data: books, error: be } = await supabase
-    .from('books').select('id, title, author, level, total_pages').in('id', ids);
-  if (be) return { books: [], error: be.message };
-  return { books: books ?? [] };
+  // One RPC returns assigned books with covers, reading progress and the two
+  // sort keys (recency, then assignment date), already ordered server-side.
+  const { data, error } = await supabase.rpc('get_child_library', { p_child: String(childId) });
+  if (error) return { books: [], error: error.message };
+  return { books: data ?? [] };
 });
 
 ipcMain.handle('books:content', async (_event, bookId: string) => {

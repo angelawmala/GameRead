@@ -2,8 +2,16 @@
 interface PairedChild { id: string; name: string; family_code: string; reading_level: string }
 interface StatusResult { paired: boolean; child?: PairedChild }
 interface TickData { remaining: number; extra: number; phase: string; paused?: boolean; goal?: number }
-interface AssignedBook { id: string; title: string; author: string; level: string; total_pages: number }
-interface Wallet { balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number; total_read_minutes: number; total_earned_minutes: number; daily_cap_minutes: number }
+interface AssignedBook {
+  id: string; title: string; author: string; level: string; total_pages: number;
+  cover_color: string; cover_accent: string; cover_motif: string;
+  current_page: number; assigned_at: string; last_read_at: string | null;
+}
+interface Wallet {
+  balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number;
+  total_read_minutes: number; total_earned_minutes: number; daily_cap_minutes: number;
+  today_read_minutes: number; required_minutes: number;
+}
 interface ChildApi {
   pair(code: string): Promise<{ ok: boolean; error?: string }>;
   status(): Promise<StatusResult>;
@@ -30,12 +38,14 @@ interface ChildApi {
 function boot(): void {
   const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
   const val = (id: string): string => (el(id) as HTMLInputElement).value;
-  const setStatus = (text: string): void => { el('status').textContent = text; };
+  const setStatus = (text: string): void => { const s = document.getElementById('status'); if (s) s.textContent = text; };
   const fail = (where: string, e: unknown): void => setStatus(`${where} failed: ${e instanceof Error ? e.message : String(e)}`);
   const mmss = (total: number): string => {
     const s = Math.max(0, Math.round(total));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   };
+  const initials = (name: string): string =>
+    name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '··';
 
   window.addEventListener('error', (e) => setStatus('Script error: ' + e.message));
   window.addEventListener('unhandledrejection', (e) => setStatus('Unhandled rejection: ' + String(e.reason)));
@@ -45,23 +55,23 @@ function boot(): void {
 
   let currentChild: PairedChild | null = null;
 
-  // Live clock display, driven by ticks from the main process.
+  // Live clock → header status chip + reader timer. Warn-tone in the last 5 minutes.
   api.onTick((d) => {
+    const chip = el('status-chip');
     if (d.phase === 'reading') {
-      el('timer').textContent = d.paused
-        ? `Paused — open a book to read (time left: ${mmss(d.remaining)})`
-        : `Reading time left: ${mmss(d.remaining)}`;
+      chip.classList.remove('done');
+      chip.classList.toggle('warn', d.remaining <= 300);
+      chip.textContent = d.paused ? `Paused · ${mmss(d.remaining)} left` : `${mmss(d.remaining)} left`;
       el('reader-timer').textContent = d.paused ? `⏸ ${mmss(d.remaining)} left` : `⏱ ${mmss(d.remaining)} left`;
     } else {
-      el('timer').textContent = d.paused ? 'Quota complete ✓ — open a book for bonus time' : 'Reading quota complete ✓';
+      chip.classList.remove('warn'); chip.classList.add('done');
+      chip.textContent = d.paused ? 'Bonus ready' : `Bonus +${mmss(d.extra)}`;
       el('reader-timer').textContent = d.paused ? `⏸ bonus +${mmss(d.extra)}` : `★ bonus +${mmss(d.extra)}`;
     }
   });
 
   // Quota reached: ask the child to leave or keep reading for bonus time.
-  api.onTimeUp(() => {
-    el('timeup-modal').style.display = 'flex';
-  });
+  api.onTimeUp(() => { el('timeup-modal').style.display = 'flex'; });
 
   // Main finished syncing queued offline sessions → refresh the wallet figures.
   api.onWalletRefresh(() => refreshWallet());
@@ -69,27 +79,24 @@ function boot(): void {
   function showPaired(c: PairedChild): void {
     currentChild = c;
     el('pair-view').style.display = 'none';
-    el('paired-view').style.display = 'block';
-    el('child-info').textContent = `Child: ${c.name} · Level: ${c.reading_level} · Family code: ${c.family_code}`;
-    api!.summary(c.id)
-      .then((s) => { el('data-summary').textContent = `Readable data — assignments: ${s.assignments}, books in library: ${s.books}`; })
-      .catch((e) => fail('Reading data', e));
+    el('paired-view').style.display = 'flex';
+    el('welcome-line').textContent = `Welcome back, ${c.name}`;
+    el('welcome-sub').textContent = `Level: ${c.reading_level}`;
+    el('profile-initials').textContent = initials(c.name);
+    el('pop-name').textContent = c.name;
+    el('pop-level').textContent = `Level: ${c.reading_level}`;
     api!.startTimer(c.id).catch((e) => fail('Timer', e));
     loadLibrary(c.id);
     refreshWallet();
     setStatus('Paired — reading time is running.');
   }
 
-  // ----- Reading library + full-screen reader (Step 5) -----
+  // ----- Reading library + full-screen reader -----
   let pages: string[] = [];
   let pageIndex = 0;
   let maxPage = 1;
 
-  // ----- Verified-reading gate (Step 6) -----
-  // We report to the main process whether the child is genuinely reading: a book
-  // is open, they have been active within the last minute, and they are not
-  // skimming (flipping pages faster than a person could read). The main process
-  // additionally requires the window to be focused before it credits the time.
+  // ----- Verified-reading gate -----
   const IDLE_MS = 60_000;
   const MIN_PAGE_SECONDS = 3;
   const SKIM_PENALTY_MS = 4_000;
@@ -114,10 +121,6 @@ function boot(): void {
     reportReading(readerOpen && !idle && !skimming);
   }, 1000);
 
-  // Split book text into reader pages. DESIGN CHOICE (yours to tune): this
-  // breaks on whole words at ~1400 characters so no word is ever cut in half.
-  // You could instead paginate by paragraph, by the book's own page markers,
-  // or size pages to the window — change here without touching anything else.
   function paginate(text: string, perPage: number): string[] {
     const words = text.replace(/\r\n/g, '\n').split(/(\s+)/);
     const out: string[] = [];
@@ -163,26 +166,62 @@ function boot(): void {
       .catch((e) => fail('Open book', e));
   }
 
+  // Generated book cover (no copyrighted images): tinted card + accent band + motif.
+  const MOTIF: Record<string, string> = { hat: '🎩', notebook: '📓', planet: '🪐', plain: '📖' };
+  function coverEl(book: AssignedBook): HTMLElement {
+    const c = document.createElement('div'); c.className = 'cover';
+    c.style.background = book.cover_color || 'var(--blue-deep)';
+    const accent = document.createElement('div'); accent.className = 'cover-accent';
+    accent.style.background = book.cover_accent || 'var(--pink)';
+    const motif = document.createElement('span'); motif.className = 'cover-motif';
+    motif.textContent = MOTIF[book.cover_motif] || '📖';
+    const title = document.createElement('span'); title.className = 'cover-title'; title.textContent = book.title;
+    c.append(accent, motif, title);
+    return c;
+  }
+
+  function bookEl(book: AssignedBook, isLatest: boolean): HTMLElement {
+    const wrap = document.createElement('div'); wrap.className = 'book';
+    const finished = book.total_pages > 0 && book.current_page >= book.total_pages;
+
+    const btn = document.createElement('button'); btn.className = 'cover-btn'; btn.type = 'button';
+    btn.setAttribute('aria-label', `Open ${book.title}`);
+    const cover = coverEl(book);
+    if (isLatest && !finished) {
+      const tag = document.createElement('span'); tag.className = 'continue-tag'; tag.textContent = 'Continue ▸';
+      cover.append(tag);
+    }
+    btn.append(cover);
+    btn.onclick = (): void => openBook(book);
+
+    const prog = document.createElement('div'); prog.className = 'book-progress';
+    const fill = document.createElement('div'); fill.className = 'book-progress-fill';
+    const pctRead = book.total_pages > 0 ? Math.min(100, Math.round((book.current_page / book.total_pages) * 100)) : 0;
+    fill.style.width = pctRead + '%'; prog.append(fill);
+
+    const meta = document.createElement('div'); meta.className = 'book-meta';
+    const t = document.createElement('span'); t.className = 'b-title'; t.textContent = book.title;
+    const sub = document.createElement('span'); sub.className = 'b-sub';
+    sub.textContent = `${book.author || 'Unknown author'} · ${book.total_pages} pages`;
+    meta.append(t, sub);
+    if (finished) { const f = document.createElement('span'); f.className = 'finished-tag'; f.textContent = '✓ Finished'; meta.append(f); }
+
+    wrap.append(btn, prog, meta);
+    return wrap;
+  }
+
   function loadLibrary(childId: string): void {
     const box = el('library');
+    box.innerHTML = '<p class="library-state">Loading your books…</p>';
     api!.assignedBooks(childId)
       .then((r) => {
         box.textContent = '';
-        if (r.error) { box.textContent = 'Could not load books: ' + r.error; return; }
-        if (r.books.length === 0) { box.textContent = 'No books assigned yet. Ask a parent to assign one.'; return; }
-        for (const book of r.books) {
-          const btn = document.createElement('button');
-          btn.className = 'book-btn';
-          btn.type = 'button';
-          const t = document.createElement('span'); t.className = 'b-title'; t.textContent = book.title;
-          const m = document.createElement('span'); m.className = 'b-meta';
-          m.textContent = `${book.author || 'Unknown author'} · Level ${book.level}`;
-          btn.append(t, m);
-          btn.onclick = (): void => openBook(book);
-          box.append(btn);
-        }
+        if (r.error) { box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; return; }
+        if (!r.books || r.books.length === 0) { box.innerHTML = '<p class="library-state">No books yet, ask a grown-up.</p>'; return; }
+        const latestIdx = r.books.findIndex((b) => b.last_read_at);
+        r.books.forEach((book, i) => box.append(bookEl(book, i === latestIdx)));
       })
-      .catch((e) => fail('Library', e));
+      .catch(() => { box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; });
   }
 
   (el('reader-close') as HTMLButtonElement).onclick = (): void => {
@@ -193,34 +232,43 @@ function boot(): void {
       .then((r) => {
         if (r.queued) setStatus('Saved offline — your minutes will sync when you reconnect.');
         else if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`);
+        if (currentChild) loadLibrary(currentChild.id); // refresh progress/recency
         refreshWallet();
       })
       .catch(() => undefined);
   };
 
-  // ----- Earned play time (read-only this iteration; redemption is deferred) -----
+  // ----- Three home stat cards (play redemption still deferred — display only) -----
   function refreshWallet(): void {
     if (!currentChild) return;
     api!.getWallet(currentChild.id)
       .then((r) => {
         if (r.error || !r.wallet) return;
         const w = r.wallet;
-        const cap = Math.max(1, w.daily_cap_minutes);
-        const pct = (n: number): string => Math.min(100, Math.round((n / cap) * 100)) + '%';
-        (el('earned-bar') as HTMLElement).style.width = pct(w.today_earned_minutes);
-        el('earned-label').textContent = `${w.today_earned_minutes} / ${w.daily_cap_minutes} min`;
-        (el('avail-bar') as HTMLElement).style.width = pct(w.balance_minutes);
-        el('avail-label').textContent = `${w.balance_minutes} min`;
-        el('total-read').textContent = String(w.total_read_minutes);
+        const setBar = (id: string, num: number, denom: number): void => {
+          (el(id) as HTMLElement).style.width = Math.min(100, Math.round((num / Math.max(1, denom)) * 100)) + '%';
+        };
+        el('stat-total').textContent = String(w.today_read_minutes);
+        setBar('bar-total', w.today_read_minutes, w.required_minutes);
+        el('cap-total').textContent = `${w.total_read_minutes} min all-time`;
+
+        el('stat-earned').textContent = String(w.today_earned_minutes);
+        setBar('bar-earned', w.today_earned_minutes, w.daily_cap_minutes);
+        el('cap-earned').textContent = `of ${w.daily_cap_minutes} min daily cap`;
+
+        el('stat-avail').textContent = String(w.balance_minutes);
+        setBar('bar-avail', w.balance_minutes, w.today_earned_minutes);
+        el('cap-avail').textContent = `of ${w.today_earned_minutes} earned today`;
       })
       .catch(() => undefined);
   }
+
   (el('prev-page') as HTMLButtonElement).onclick = (): void => { if (pageIndex > 0) { pageIndex--; renderPage(); } };
   (el('next-page') as HTMLButtonElement).onclick = (): void => {
     if (pageIndex >= pages.length - 1) return;
     const secs = (Date.now() - pageShownAt) / 1000;
     if (secs < MIN_PAGE_SECONDS) {
-      skimUntil = Date.now() + SKIM_PENALTY_MS; // too fast → stop crediting briefly
+      skimUntil = Date.now() + SKIM_PENALTY_MS;
       el('pace-hint').textContent = 'Slow down — read the page before turning.';
     } else {
       el('pace-hint').textContent = '';
@@ -236,7 +284,7 @@ function boot(): void {
         if (st.paired && st.child) { showPaired(st.child); }
         else {
           currentChild = null;
-          el('pair-view').style.display = 'block';
+          el('pair-view').style.display = 'flex';
           el('paired-view').style.display = 'none';
           setStatus('Not paired yet. Enter the family code.');
         }
@@ -253,16 +301,14 @@ function boot(): void {
       .catch((e) => fail('Pairing', e));
   };
 
-  (el('verify') as HTMLButtonElement).onclick = (): void => {
-    if (!currentChild) { setStatus('Not paired.'); return; }
-    setStatus('Checking that this child cannot edit parent settings…');
-    api!.verifyParentEditBlocked(currentChild.id)
-      .then((r) => setStatus(r.blocked
-        ? `OK — child CANNOT edit parent settings (parent-only write changed ${r.rowsChanged ?? 0} rows).`
-        : `WARNING — a parent-only edit was allowed (changed ${r.rowsChanged} rows).`))
-      .catch((e) => fail('Security check', e));
-  };
-
+  // ----- Profile popover (stub; avatar/nickname/badges + PIN-gated controls are Step 4) -----
+  const profileBtn = el('profile-btn');
+  const pop = el('profile-pop');
+  profileBtn.onclick = (e): void => { e.stopPropagation(); (pop as HTMLElement).hidden = !(pop as HTMLElement).hidden; };
+  document.addEventListener('click', (e) => {
+    const target = e.target as Node;
+    if (!(pop as HTMLElement).hidden && !pop.contains(target) && target !== profileBtn) (pop as HTMLElement).hidden = true;
+  });
   (el('signout') as HTMLButtonElement).onclick = (): void => {
     api!.signOut().then(() => window.location.reload()).catch((e) => fail('Sign out', e));
   };

@@ -501,6 +501,8 @@ export type Database = {
           today_earned_minutes: number
           total_earned_minutes: number
           total_read_minutes: number
+          today_read_minutes: number
+          required_minutes: number
         }[]
       }
       parent_override: { Args: { p_child: string }; Returns: Database["public"]["Tables"]["live_state"]["Row"] }

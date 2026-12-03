@@ -169,6 +169,10 @@ export interface Wallet {
   today_earned_minutes: number;
   daily_cap_minutes: number;
   cap_remaining_minutes: number;
+  /** Verified reading minutes today (child home "Total reading time" card). */
+  today_read_minutes: number;
+  /** Required daily reading minutes (reward threshold R). */
+  required_minutes: number;
 }
 
 export interface Stats {
