@@ -1,20 +1,14 @@
-/** GameRead design tokens (approximated from the Canva slides in /design). */
+/** GameRead design tokens — colors come from the shared palette (single source
+ *  of truth for both the web app and the child desktop app). Edit colors in
+ *  ../design-tokens/palette.cjs, never here. */
+import palette from '../design-tokens/palette.cjs';
+
 /** @type {import('tailwindcss').Config} */
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      colors: {
-        pink: { DEFAULT: '#EDB4E8', deep: '#D98BD3', soft: '#F6D8F3' },
-        blue: { DEFAULT: '#C5E6FF', deep: '#8EC9F2', soft: '#E3F3FF' },
-        cream: { DEFAULT: '#FFFBEA', dark: '#F1EAC9' },
-        navy: { DEFAULT: '#0B4470', soft: '#3C6C94', faint: '#0B447014' },
-        accent: { DEFAULT: '#5B6CFF', dark: '#3F4FE0' },
-        stage: '#E9E4F0',
-        ok: '#1F7A4D',
-        warn: '#9A5B00',
-        danger: '#B3261E',
-      },
+      colors: palette,
       fontFamily: {
         sans: ['Jost', 'ui-sans-serif', 'system-ui', 'sans-serif'],
         serif: ['Lora', 'Georgia', 'serif'],

@@ -5,7 +5,7 @@
   "description": "GameRead child desktop client (Electron + TypeScript).",
   "main": "dist/main.js",
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node scripts/gen-palette.cjs && tsc -p tsconfig.json",
     "start": "electron .",
     "dev": "npm run build && electron ."
   },
