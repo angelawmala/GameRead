@@ -37,4 +37,8 @@ contextBridge.exposeInMainWorld('child', {
   // Emergency exit (parent PIN, verified server-side). Lives in its own window.
   emergencyExit: (childId: string, pin: string) => ipcRenderer.invoke('exit:emergency', childId, pin),
   emergencyCancel: () => ipcRenderer.invoke('emergency:cancel'),
+
+  // Custom frameless-window chrome.
+  requestExit: () => ipcRenderer.invoke('app:requestExit'),
+  toggleFullscreen: (): Promise<{ fullscreen: boolean }> => ipcRenderer.invoke('window:toggleFullscreen'),
 });

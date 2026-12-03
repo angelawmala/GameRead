@@ -33,6 +33,8 @@ interface ChildApi {
   setReadingActive(active: boolean): Promise<{ ok: boolean }>;
   onTick(cb: (d: TickData) => void): void;
   onTimeUp(cb: (d: { extra: number }) => void): void;
+  requestExit(): Promise<{ ok: boolean }>;
+  toggleFullscreen(): Promise<{ fullscreen: boolean }>;
 }
 
 function boot(): void {
@@ -58,22 +60,21 @@ function boot(): void {
   // Live clock → header status chip + reader timer. Warn-tone in the last 5 minutes.
   api.onTick((d) => {
     const chip = el('status-chip');
+    const rtimer = el('reader-timer');
     if (d.phase === 'reading') {
       chip.classList.remove('done');
       chip.classList.toggle('warn', d.remaining <= 300);
+      rtimer.classList.toggle('warn', d.remaining <= 300);
       chip.textContent = d.paused ? `Paused · ${mmss(d.remaining)} left` : `${mmss(d.remaining)} left`;
-      el('reader-timer').textContent = d.paused ? `⏸ ${mmss(d.remaining)} left` : `⏱ ${mmss(d.remaining)} left`;
+      rtimer.textContent = d.paused ? `⏸ ${mmss(d.remaining)} left` : `${mmss(d.remaining)} left`;
     } else {
-      chip.classList.remove('warn'); chip.classList.add('done');
+      chip.classList.remove('warn'); chip.classList.add('done'); rtimer.classList.remove('warn');
       chip.textContent = d.paused ? 'Bonus ready' : `Bonus +${mmss(d.extra)}`;
-      el('reader-timer').textContent = d.paused ? `⏸ bonus +${mmss(d.extra)}` : `★ bonus +${mmss(d.extra)}`;
+      rtimer.textContent = d.paused ? `bonus +${mmss(d.extra)}` : `★ +${mmss(d.extra)}`;
     }
   });
 
-  // Quota reached: ask the child to leave or keep reading for bonus time.
   api.onTimeUp(() => { el('timeup-modal').style.display = 'flex'; });
-
-  // Main finished syncing queued offline sessions → refresh the wallet figures.
   api.onWalletRefresh(() => refreshWallet());
 
   function showPaired(c: PairedChild): void {
@@ -91,18 +92,13 @@ function boot(): void {
     setStatus('Paired — reading time is running.');
   }
 
-  // ----- Reading library + full-screen reader -----
-  let pages: string[] = [];
-  let pageIndex = 0;
-  let maxPage = 1;
-
   // ----- Verified-reading gate -----
   const IDLE_MS = 60_000;
-  const MIN_PAGE_SECONDS = 3;
   const SKIM_PENALTY_MS = 4_000;
+  const SPREAD_MIN_SECONDS = 5;   // a spread read faster than this earns no credit
+  const SPREAD_MIN_WORDS = 25;    // ignore near-empty spreads (titles, breaks)
   let readerOpen = false;
   let lastActivity = Date.now();
-  let pageShownAt = Date.now();
   let skimUntil = 0;
   let reportedActive = false;
 
@@ -121,46 +117,138 @@ function boot(): void {
     reportReading(readerOpen && !idle && !skimming);
   }, 1000);
 
-  function paginate(text: string, perPage: number): string[] {
-    const words = text.replace(/\r\n/g, '\n').split(/(\s+)/);
+  // ----- Two-page reader -----
+  let bookText = '';
+  let colPages: string[] = [];   // each string fills exactly one page column
+  let spreadIndex = 0;           // a spread shows colPages[2i] and colPages[2i+1]
+  let maxPageReached = 1;
+  let spreadShownAt = Date.now();
+  let fastFlipStreak = 0;
+  let skimTimer = 0;
+  let lastColW = 0, lastColH = 0;        // column size last paginated for
+  const MAX_PAGE_CHARS = 6000;           // a page never holds more; bounds measurement cost
+
+  const spreadCount = (): number => Math.max(1, Math.ceil(colPages.length / 2));
+
+  // Split text into column-sized pages by measuring against a hidden element the
+  // same size as a real page column — so pagination is correct at any font/zoom.
+  function paginateToColumns(text: string): string[] {
+    const measure = el('page-measure');
+    const sample = el('page-left');
+    const w = sample.clientWidth, h = sample.clientHeight;
+    if (w < 10 || h < 10) return [text]; // not laid out yet; fail safe
+    measure.style.width = w + 'px';
+    measure.style.height = h + 'px';
     const out: string[] = [];
-    let cur = '';
-    for (const token of words) {
-      if (cur.length + token.length > perPage && cur.trim().length > 0) { out.push(cur.trimEnd()); cur = ''; }
-      cur += token;
+    let start = 0;
+    const n = text.length;
+    while (start < n) {
+      // Cap the search window: a page holds at most MAX_PAGE_CHARS, so we never
+      // lay out a huge slice just to measure it.
+      let lo = start + 1, hi = Math.min(n, start + MAX_PAGE_CHARS), fit = start + 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        measure.textContent = text.slice(start, mid);
+        if (measure.scrollHeight <= measure.clientHeight) { fit = mid; lo = mid + 1; } else { hi = mid - 1; }
+      }
+      let end = fit;
+      if (end < n) {
+        const brk = Math.max(text.lastIndexOf(' ', end), text.lastIndexOf('\n', end));
+        if (brk > start) end = brk + 1;
+      }
+      out.push(text.slice(start, end).replace(/\s+$/, ''));
+      start = end;
+      if (out.length > 8000) break; // safety for pathological input
     }
-    if (cur.trim().length > 0) out.push(cur.trimEnd());
+    measure.textContent = '';
     return out.length ? out : ['(This book is empty.)'];
   }
 
-  function renderPage(): void {
-    el('page-text').textContent = pages[pageIndex] ?? '';
-    el('page-indicator').textContent = `Page ${pageIndex + 1} of ${pages.length}`;
-    el('page-text').scrollTop = 0;
-    pageShownAt = Date.now();
-    maxPage = Math.max(maxPage, pageIndex + 1);
-    api!.readProgress(maxPage, pageIndex + 1).catch(() => undefined);
-    (el('prev-page') as HTMLButtonElement).disabled = pageIndex === 0;
-    (el('next-page') as HTMLButtonElement).disabled = pageIndex >= pages.length - 1;
+  function relayout(): void {
+    if (!readerOpen || !bookText) return;
+    const sample = el('page-left');
+    const w = sample.clientWidth, h = sample.clientHeight;
+    if (w < 10 || h < 10) return;
+    if (w === lastColW && h === lastColH) { renderSpread(); return; } // size unchanged → skip re-paginate
+    lastColW = w; lastColH = h;
+    const firstPageOfSpread = spreadIndex * 2;
+    colPages = paginateToColumns(bookText);
+    // keep the reader roughly where it was after a reflow
+    spreadIndex = Math.min(Math.floor(firstPageOfSpread / 2), spreadCount() - 1);
+    renderSpread();
   }
+
+  function renderSpread(): void {
+    const li = spreadIndex * 2;
+    el('page-left').textContent = colPages[li] ?? '';
+    el('page-right').textContent = colPages[li + 1] ?? '';
+    const first = li + 1;
+    const last = Math.min(colPages.length, li + 2);
+    el('page-indicator').textContent = `Pages ${first}–${last} of ${colPages.length}`;
+    spreadShownAt = Date.now();
+    maxPageReached = Math.max(maxPageReached, last);
+    api!.readProgress(maxPageReached, last).catch(() => undefined);
+    const atStart = spreadIndex === 0;
+    const atEnd = spreadIndex >= spreadCount() - 1;
+    (el('prev-page') as HTMLButtonElement).disabled = atStart;
+    (el('arrow-left') as HTMLButtonElement).disabled = atStart;
+    (el('next-page') as HTMLButtonElement).disabled = atEnd;
+    (el('arrow-right') as HTMLButtonElement).disabled = atEnd;
+  }
+
+  function showSkimHint(): void {
+    const hint = el('skim-hint'); (hint as HTMLElement).hidden = false;
+    window.clearTimeout(skimTimer);
+    skimTimer = window.setTimeout(() => { (hint as HTMLElement).hidden = true; }, 4000);
+  }
+
+  // Forward turn: anti reward-farming. A spread with real text read in under 5s
+  // earns no credit and builds a streak; two in a row triggers the gentle hint.
+  function goNext(): void {
+    if (spreadIndex >= spreadCount() - 1) return;
+    const li = spreadIndex * 2;
+    const words = `${colPages[li] ?? ''} ${colPages[li + 1] ?? ''}`.trim().split(/\s+/).filter(Boolean).length;
+    if (words >= SPREAD_MIN_WORDS) {
+      const secs = (Date.now() - spreadShownAt) / 1000;
+      if (secs < SPREAD_MIN_SECONDS) {
+        skimUntil = Date.now() + SKIM_PENALTY_MS; // withhold credit briefly
+        fastFlipStreak += 1;
+        if (fastFlipStreak >= 2) showSkimHint();
+      } else {
+        fastFlipStreak = 0;
+      }
+    }
+    spreadIndex += 1;
+    renderSpread();
+  }
+  function goPrev(): void { if (spreadIndex > 0) { spreadIndex -= 1; renderSpread(); } } // backward never penalised
 
   function openBook(book: AssignedBook): void {
     setStatus(`Opening “${book.title}”…`);
     api!.bookContent(book.id)
       .then((r) => {
         if (r.error || !r.text) { setStatus('Could not open book: ' + (r.error ?? 'no content')); return; }
-        pages = paginate(r.text, 1400);
-        pageIndex = 0;
-        maxPage = 1;
+        bookText = r.text.replace(/\r\n/g, '\n');
         el('reader-title').textContent = book.title;
-        el('pace-hint').textContent = '';
+        (el('skim-hint') as HTMLElement).hidden = true;
         el('reader').classList.add('open');
-        readerOpen = true;
-        markActivity();
-        reportReading(true);
-        api!.startReading(currentChild!.id, book.id)
-          .then(() => renderPage())
-          .catch((e) => fail('Start reading', e));
+        readerOpen = true; fastFlipStreak = 0; maxPageReached = 1;
+        markActivity(); reportReading(true);
+        // Columns need a layout pass before we can measure them — wait until the
+        // page column actually has a size (retry a few frames), then paginate.
+        const layoutWhenReady = (attempt = 0): void => {
+          const sample = el('page-left');
+          if ((sample.clientHeight < 10 || sample.clientWidth < 10) && attempt < 20) {
+            requestAnimationFrame(() => layoutWhenReady(attempt + 1));
+            return;
+          }
+          lastColW = sample.clientWidth; lastColH = sample.clientHeight;
+          colPages = paginateToColumns(bookText);
+          spreadIndex = 0;
+          renderSpread();
+        };
+        requestAnimationFrame(() => layoutWhenReady());
+        api!.startReading(currentChild!.id, book.id).catch((e) => fail('Start reading', e));
         setStatus(`Reading “${book.title}”.`);
       })
       .catch((e) => fail('Open book', e));
@@ -224,7 +312,7 @@ function boot(): void {
       .catch(() => { box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; });
   }
 
-  (el('reader-close') as HTMLButtonElement).onclick = (): void => {
+  function closeReader(): void {
     el('reader').classList.remove('open');
     readerOpen = false;
     reportReading(false);
@@ -232,11 +320,11 @@ function boot(): void {
       .then((r) => {
         if (r.queued) setStatus('Saved offline — your minutes will sync when you reconnect.');
         else if (r.bonus) setStatus(`Nice reading! You earned ${r.bonus} play minute(s).`);
-        if (currentChild) loadLibrary(currentChild.id); // refresh progress/recency
+        if (currentChild) loadLibrary(currentChild.id);
         refreshWallet();
       })
       .catch(() => undefined);
-  };
+  }
 
   // ----- Three home stat cards (play redemption still deferred — display only) -----
   function refreshWallet(): void {
@@ -263,19 +351,29 @@ function boot(): void {
       .catch(() => undefined);
   }
 
-  (el('prev-page') as HTMLButtonElement).onclick = (): void => { if (pageIndex > 0) { pageIndex--; renderPage(); } };
-  (el('next-page') as HTMLButtonElement).onclick = (): void => {
-    if (pageIndex >= pages.length - 1) return;
-    const secs = (Date.now() - pageShownAt) / 1000;
-    if (secs < MIN_PAGE_SECONDS) {
-      skimUntil = Date.now() + SKIM_PENALTY_MS;
-      el('pace-hint').textContent = 'Slow down — read the page before turning.';
-    } else {
-      el('pace-hint').textContent = '';
-    }
-    pageIndex++;
-    renderPage();
-  };
+  // ----- Reader controls -----
+  (el('reader-close') as HTMLButtonElement).onclick = closeReader;
+  (el('prev-page') as HTMLButtonElement).onclick = goPrev;
+  (el('next-page') as HTMLButtonElement).onclick = goNext;
+  (el('arrow-left') as HTMLButtonElement).onclick = goPrev;
+  (el('arrow-right') as HTMLButtonElement).onclick = goNext;
+  (el('btn-fullscreen') as HTMLButtonElement).onclick = (): void => { void api!.toggleFullscreen(); }; // the OS resize event re-lays out
+  (el('btn-reader-size') as HTMLButtonElement).onclick = (): void => { el('reader').classList.toggle('cozy'); relayout(); };
+  (el('btn-bookmark') as HTMLButtonElement).onclick = (): void => showSkimMsg('Bookmarks arrive in the next update.');
+  (el('btn-display') as HTMLButtonElement).onclick = (): void => showSkimMsg('Display settings arrive in the next update.');
+  function showSkimMsg(msg: string): void {
+    const hint = el('skim-hint'); hint.textContent = msg; (hint as HTMLElement).hidden = false;
+    window.clearTimeout(skimTimer);
+    skimTimer = window.setTimeout(() => { (hint as HTMLElement).hidden = true; hint.textContent = 'Take your time — read the page before turning. 📖'; }, 2500);
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (!readerOpen) return;
+    if (e.key === 'ArrowRight' || e.key === 'PageDown') { e.preventDefault(); goNext(); }
+    else if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); goPrev(); }
+  });
+  let resizeTimer = 0;
+  window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(relayout, 150); });
 
   function refresh(): void {
     setStatus('Checking pairing status…');
@@ -300,6 +398,12 @@ function boot(): void {
       .then((r) => { if (!r.ok) { setStatus('Pairing failed: ' + (r.error ?? 'unknown error')); return; } refresh(); })
       .catch((e) => fail('Pairing', e));
   };
+
+  // Custom frameless-window exit (both the pair screen and home). The main
+  // process applies the gate: PIN during the quota, Leave/Continue in overtime.
+  document.querySelectorAll('.app-exit').forEach((b) => {
+    (b as HTMLButtonElement).onclick = (): void => { void api!.requestExit(); };
+  });
 
   // ----- Profile popover (stub; avatar/nickname/badges + PIN-gated controls are Step 4) -----
   const profileBtn = el('profile-btn');

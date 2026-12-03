@@ -44,7 +44,11 @@ function createWindow(): void {
   const win = new BrowserWindow({
     width: 1280,
     height: 800,
+    minWidth: 1024,
+    minHeight: 680,
     autoHideMenuBar: true,
+    frame: false,          // custom in-app title bars (home + reader); no native chrome
+    minimizable: false,    // app window can't be minimized during a session (anti-evasion)
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -58,12 +62,14 @@ function createWindow(): void {
   // already met, so it offers the same Leave/Continue choice as quota-elapse.
   win.on('close', (e) => {
     if (allowQuit) return;
+    if (!countdown) return; // no active reading session (e.g. unpaired) → allow close
+    const quotaMet = countdown.phase === 'overtime' || countdown.remaining <= 0;
     e.preventDefault();
-    if (countdown && countdown.phase === 'overtime') {
+    if (quotaMet) {
       clearInterval(countdown.timer); // pause bonus accrual while they decide
       send('timer:timeUp', { extra: countdown.extra });
     } else {
-      openEmergencyWindow();
+      openEmergencyWindow(); // required reading not finished → parent PIN
     }
   });
   void win.loadFile(join(__dirname, '..', 'index.html'));
@@ -420,6 +426,22 @@ ipcMain.handle('exit:emergency', async (_event, childId: string, pin: string) =>
 ipcMain.handle('emergency:cancel', () => {
   emergencyWin?.close();
   return { ok: true };
+});
+
+// ----- Custom window chrome (the window is frameless) -----
+// The home's exit control routes through the same close gate as the old native
+// X: PIN during the quota, Leave/Continue in overtime.
+ipcMain.handle('app:requestExit', () => {
+  mainWindow?.close();
+  return { ok: true };
+});
+
+// Full-screen toggle for the reading window (OS-level; the app stays open).
+ipcMain.handle('window:toggleFullscreen', () => {
+  if (!mainWindow) return { fullscreen: false };
+  const next = !mainWindow.isFullScreen();
+  mainWindow.setFullScreen(next);
+  return { fullscreen: next };
 });
 
 // Reading session lifecycle (renderer opens/closes a book).
