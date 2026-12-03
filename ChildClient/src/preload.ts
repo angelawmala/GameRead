@@ -15,7 +15,7 @@ contextBridge.exposeInMainWorld('child', {
 
   // Reward loop: reading session + play redemption.
   startReading: (childId: string, bookId: string) => ipcRenderer.invoke('read:start', childId, bookId),
-  readProgress: (pagesRead: number, currentPage: number) => ipcRenderer.invoke('read:progress', pagesRead, currentPage),
+  readProgress: (pagesRead: number, currentPage: number, charOffset: number) => ipcRenderer.invoke('read:progress', pagesRead, currentPage, charOffset),
   endReading: () => ipcRenderer.invoke('read:end'),
   getWallet: (childId: string) => ipcRenderer.invoke('wallet:get', childId),
   startPlay: (childId: string, minutes: number) => ipcRenderer.invoke('play:start', childId, minutes),

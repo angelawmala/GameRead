@@ -5,7 +5,7 @@ interface TickData { remaining: number; extra: number; phase: string; paused?: b
 interface AssignedBook {
   id: string; title: string; author: string; level: string; total_pages: number;
   cover_color: string; cover_accent: string; cover_motif: string;
-  current_page: number; assigned_at: string; last_read_at: string | null;
+  current_page: number; char_offset: number; assigned_at: string; last_read_at: string | null;
 }
 interface Wallet {
   balance_minutes: number; today_earned_minutes: number; cap_remaining_minutes: number;
@@ -19,7 +19,7 @@ interface ChildApi {
   assignedBooks(childId: string): Promise<{ books: AssignedBook[]; error?: string }>;
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
   startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
-  readProgress(pagesRead: number, currentPage: number): Promise<{ ok: boolean }>;
+  readProgress(pagesRead: number, currentPage: number, charOffset: number): Promise<{ ok: boolean }>;
   endReading(): Promise<{ ok: boolean; bonus?: number; queued?: boolean; error?: string }>;
   getWallet(childId: string): Promise<{ wallet: Wallet | null; error?: string }>;
   startPlay(childId: string, minutes: number): Promise<{ ok: boolean; error?: string }>;
@@ -141,6 +141,8 @@ function boot(): void {
   let bookmarks: number[] = [];  // bookmarked char offsets for the open book
   let spreadIndex = 0;           // a spread shows colPages[2i] and colPages[2i+1]
   let maxPageReached = 1;
+  let currentBookPages = 0;      // nominal page count of the open book (for progress %)
+  let maxOffsetReached = 0;      // furthest char offset reached this session
   let spreadShownAt = Date.now();
   let fastFlipStreak = 0;
   let skimTimer = 0;
@@ -246,7 +248,7 @@ function boot(): void {
     el('page-indicator').textContent = `Pages ${first}–${last} of ${colPages.length}`;
     spreadShownAt = Date.now();
     maxPageReached = Math.max(maxPageReached, last);
-    api!.readProgress(maxPageReached, last).catch(() => undefined);
+    reportProgress();
     const atStart = spreadIndex === 0;
     const atEnd = spreadIndex >= spreadCount() - 1;
     (el('prev-page') as HTMLButtonElement).disabled = atStart;
@@ -294,10 +296,13 @@ function boot(): void {
         (el('skim-hint') as HTMLElement).hidden = true;
         el('reader').classList.add('open');
         readerOpen = true; fastFlipStreak = 0; maxPageReached = 1;
+        currentBookPages = book.total_pages || 0;
+        const resumeAt = Math.max(0, book.char_offset || 0); // last saved reading position
+        maxOffsetReached = resumeAt;
         markActivity(); reportReading(true);
         if (prefs.layout === 'scrollable') {
           el('scroll-col').textContent = bookText;
-          el('scroll-view').scrollTop = 0;
+          requestAnimationFrame(() => { if (resumeAt > 0) jumpToOffset(resumeAt); else el('scroll-view').scrollTop = 0; reportProgress(); });
         } else {
           // Columns need a layout pass before we can measure them — wait until the
           // page column actually has a size (retry a few frames), then paginate.
@@ -309,8 +314,7 @@ function boot(): void {
             }
             lastColW = sample.clientWidth; lastColH = sample.clientHeight;
             colPages = paginateToColumns(bookText);
-            spreadIndex = 0;
-            renderSpread();
+            if (resumeAt > 0) jumpToOffset(resumeAt); else { spreadIndex = 0; renderSpread(); }
           };
           requestAnimationFrame(() => layoutWhenReady());
         }
@@ -448,6 +452,16 @@ function boot(): void {
     const [s, e] = visibleRange();
     el('btn-bookmark').classList.toggle('active', bookmarks.some((o) => o >= s && o < e));
   }
+  // Report reading position by stable text offset (resume) + a page number derived
+  // from the offset as a fraction of the book's nominal page count (parent progress).
+  function reportProgress(): void {
+    if (!readerOpen) return;
+    const off = visibleRange()[0];
+    maxOffsetReached = Math.max(maxOffsetReached, off);
+    const len = Math.max(1, bookText.length);
+    const page = currentBookPages > 0 ? Math.max(1, Math.round((off / len) * currentBookPages)) : (spreadIndex * 2 + 1);
+    api!.readProgress(page, page, off).catch(() => undefined);
+  }
   function updateBookmarkUI(): void {
     updateBookmarkActive();
     if (!(el('bookmark-list') as HTMLElement).hidden) renderBookmarkList();
@@ -536,7 +550,12 @@ function boot(): void {
   });
   let resizeTimer = 0;
   window.addEventListener('resize', () => { window.clearTimeout(resizeTimer); resizeTimer = window.setTimeout(relayout, 150); });
-  el('scroll-view').addEventListener('scroll', () => updateBookmarkActive(), { passive: true });
+  let scrollReportTimer = 0;
+  el('scroll-view').addEventListener('scroll', () => {
+    updateBookmarkActive();
+    window.clearTimeout(scrollReportTimer);
+    scrollReportTimer = window.setTimeout(reportProgress, 300);
+  }, { passive: true });
   document.addEventListener('click', (e) => {
     const box = el('bookmark-list') as HTMLElement;
     if (!box.hidden && !box.contains(e.target as Node) && !el('btn-bookmark').contains(e.target as Node)) box.hidden = true;

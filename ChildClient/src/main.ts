@@ -232,7 +232,7 @@ function stopTimer(): void {
 // Step-6 gate; it turns that into redeemable play minutes in the wallet.
 interface ReadSession {
   id: string; childId: string; bookId: string; startedAt: string;
-  verifiedSeconds: number; pagesRead: number; currentPage: number;
+  verifiedSeconds: number; pagesRead: number; currentPage: number; charOffset: number;
   lastRecordAt: number; offline: boolean;
 }
 let session: ReadSession | null = null;
@@ -246,6 +246,7 @@ async function recordProgress(): Promise<void> {
     p_verified: Math.floor(session.verifiedSeconds / 60),
     p_pages: session.pagesRead,
     p_page: session.currentPage,
+    p_offset: session.charOffset,
   });
 }
 
@@ -257,7 +258,7 @@ async function endReadingSession(): Promise<{ ok: boolean; bonus?: number; queue
 
   if (!cur.offline) {
     try {
-      await supabase.rpc('record_progress', { p_session: cur.id, p_verified: verified, p_pages: cur.pagesRead, p_page: cur.currentPage });
+      await supabase.rpc('record_progress', { p_session: cur.id, p_verified: verified, p_pages: cur.pagesRead, p_page: cur.currentPage, p_offset: cur.charOffset });
       const { data, error } = await supabase.rpc('end_session', { p_session: cur.id, p_ended_by: 'child' });
       if (error) throw new Error(error.message);
       void flushQueue();
@@ -488,7 +489,7 @@ ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => 
   if (session) return { ok: true, sessionId: session.id };
   const common = {
     childId: String(childId), bookId: String(bookId),
-    verifiedSeconds: 0, pagesRead: 1, currentPage: 1, lastRecordAt: Date.now(),
+    verifiedSeconds: 0, pagesRead: 1, currentPage: 1, charOffset: 0, lastRecordAt: Date.now(),
   };
   try {
     const { data, error } = await supabase.rpc('start_session', { p_child: common.childId, p_book: common.bookId });
@@ -504,10 +505,11 @@ ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => 
   }
 });
 
-ipcMain.handle('read:progress', (_event, pagesRead: number, currentPage: number) => {
+ipcMain.handle('read:progress', (_event, pagesRead: number, currentPage: number, charOffset: number) => {
   if (session) {
     session.pagesRead = Math.max(session.pagesRead, Number(pagesRead) || 1);
     session.currentPage = Number(currentPage) || 1;
+    session.charOffset = Math.max(0, Math.floor(Number(charOffset) || 0));
   }
   return { ok: true };
 });
