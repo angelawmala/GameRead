@@ -145,8 +145,17 @@ ipcMain.handle('pair:status', async () => {
   const childId = (profile as { child_id: string | null } | null)?.child_id ?? null;
   if (!childId) return { paired: false };
   const { data: child } = await supabase
-    .from('children').select('id, name, family_code, reading_level').eq('id', childId).maybeSingle();
+    .from('children').select('id, name, family_code, reading_level, avatar_key, nickname').eq('id', childId).maybeSingle();
   return { paired: Boolean(child), child };
+});
+
+// The child may set only their avatar + nickname (narrow, owns_child-gated RPC).
+ipcMain.handle('profile:set', async (_event, childId: string, avatarKey: string | null, nickname: string | null) => {
+  const { error } = await supabase.rpc('set_child_profile', {
+    p_child: String(childId), p_avatar_key: avatarKey ?? null, p_nickname: nickname ?? null,
+  });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
 });
 
 ipcMain.handle('data:summary', async (_event, childId: string) => {

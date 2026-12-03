@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('child', {
   pair: (code: string) => ipcRenderer.invoke('pair:withCode', code),
   status: () => ipcRenderer.invoke('pair:status'),
   summary: (childId: string) => ipcRenderer.invoke('data:summary', childId),
+  setProfile: (childId: string, avatarKey: string | null, nickname: string | null) => ipcRenderer.invoke('profile:set', childId, avatarKey, nickname),
   assignedBooks: (childId: string) => ipcRenderer.invoke('books:assigned', childId),
   bookContent: (bookId: string) => ipcRenderer.invoke('books:content', bookId),
 

@@ -1,5 +1,6 @@
 // Plain renderer script (no imports/exports) so it loads directly via <script>.
-interface PairedChild { id: string; name: string; family_code: string; reading_level: string }
+interface PairedChild { id: string; name: string; family_code: string; reading_level: string; avatar_key?: string | null; nickname?: string | null }
+interface AvatarPreset { key: string; emoji: string; color: string }
 interface StatusResult { paired: boolean; child?: PairedChild }
 interface TickData { remaining: number; extra: number; phase: string; paused?: boolean; goal?: number }
 interface AssignedBook {
@@ -16,6 +17,7 @@ interface ChildApi {
   pair(code: string): Promise<{ ok: boolean; error?: string }>;
   status(): Promise<StatusResult>;
   summary(childId: string): Promise<{ assignments: number; books: number }>;
+  setProfile(childId: string, avatarKey: string | null, nickname: string | null): Promise<{ ok: boolean; error?: string }>;
   assignedBooks(childId: string): Promise<{ books: AssignedBook[]; error?: string }>;
   bookContent(bookId: string): Promise<{ text?: string; error?: string }>;
   startReading(childId: string, bookId: string): Promise<{ ok: boolean; error?: string }>;
@@ -62,6 +64,8 @@ function boot(): void {
   if (!api) { setStatus('ERROR: bridge missing (preload did not load).'); return; }
 
   let currentChild: PairedChild | null = null;
+  const AVATARS: AvatarPreset[] = (window as unknown as { GAMEREAD_AVATARS?: AvatarPreset[] }).GAMEREAD_AVATARS || [];
+  const avatarFor = (key: string | null | undefined): AvatarPreset | null => AVATARS.find((a) => a.key === key) || null;
 
   // Live clock → header status chip + reader timer. Warn-tone in the last 5 minutes.
   api.onTick((d) => {
@@ -87,11 +91,7 @@ function boot(): void {
     currentChild = c;
     el('pair-view').style.display = 'none';
     el('paired-view').style.display = 'flex';
-    el('welcome-line').textContent = `Welcome back, ${c.name}`;
-    el('welcome-sub').textContent = `Level: ${c.reading_level}`;
-    el('profile-initials').textContent = initials(c.name);
-    el('pop-name').textContent = c.name;
-    el('pop-level').textContent = `Level: ${c.reading_level}`;
+    renderProfile();
     api!.startTimer(c.id).catch((e) => fail('Timer', e));
     loadLibrary(c.id);
     refreshWallet();
@@ -106,6 +106,44 @@ function boot(): void {
       })
       .catch(() => undefined);
     setStatus('Paired — reading time is running.');
+  }
+
+  // ----- Profile: avatar + nickname (the only fields the child may edit) -----
+  function buildAvatarGrid(): void {
+    const grid = el('avatar-grid'); grid.textContent = '';
+    for (const a of AVATARS) {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'avatar-opt'; b.dataset.key = a.key;
+      b.textContent = a.emoji; b.style.background = a.color; b.title = a.key;
+      b.onclick = (): void => saveProfile(a.key, currentChild?.nickname ?? null);
+      grid.append(b);
+    }
+  }
+  function renderProfile(): void {
+    if (!currentChild) return;
+    const av = avatarFor(currentChild.avatar_key);
+    const nick = currentChild.nickname || '';
+    const display = nick || currentChild.name;
+    const glyph = av ? av.emoji : initials(currentChild.name);
+    const bg = av ? av.color : 'var(--blue-soft)';
+    el('profile-initials').textContent = glyph;
+    (el('profile-btn') as HTMLElement).style.background = bg;
+    el('pop-avatar').textContent = glyph;
+    (el('pop-avatar') as HTMLElement).style.background = bg;
+    el('pop-name').textContent = display;
+    el('pop-level').textContent = `Level: ${currentChild.reading_level}`;
+    el('welcome-line').textContent = `Welcome back, ${display}`;
+    el('welcome-sub').textContent = `Level: ${currentChild.reading_level}`;
+    (el('nickname-input') as HTMLInputElement).value = nick;
+    document.querySelectorAll('.avatar-opt').forEach((b) =>
+      b.classList.toggle('active', (b as HTMLElement).dataset.key === (currentChild!.avatar_key || '')));
+  }
+  function saveProfile(avatarKey: string | null, nickname: string | null): void {
+    if (!currentChild) return;
+    currentChild.avatar_key = avatarKey;
+    currentChild.nickname = nickname && nickname.trim() ? nickname.trim().slice(0, 20) : null;
+    renderProfile();
+    api!.setProfile(currentChild.id, currentChild.avatar_key, currentChild.nickname).catch((e) => fail('Save profile', e));
   }
 
   // ----- Verified-reading gate -----
@@ -601,6 +639,10 @@ function boot(): void {
   });
   (el('signout') as HTMLButtonElement).onclick = (): void => {
     api!.signOut().then(() => window.location.reload()).catch((e) => fail('Sign out', e));
+  };
+  buildAvatarGrid();
+  (el('nickname-save') as HTMLButtonElement).onclick = (): void => {
+    saveProfile(currentChild?.avatar_key ?? null, (el('nickname-input') as HTMLInputElement).value);
   };
 
   // ----- Leave / Continue dialog -----

@@ -96,10 +96,22 @@
       .btn-primary:hover { background: var(--accent-dark); }
       .btn-ghost { background: var(--blue-soft); color: var(--navy); border: none; border-radius: 999px; padding: 0.5rem 1rem; font-size: 0.9rem; cursor: pointer; }
 
-      .popover { position: absolute; top: 4.6rem; right: 1.3rem; z-index: 40; min-width: 12rem; background: #fff; border-radius: 16px; padding: 1rem 1.1rem;
-        box-shadow: 0 20px 50px -18px var(--navy-faint), 0 4px 12px -6px var(--navy-faint); display: flex; flex-direction: column; gap: 0.5rem; }
+      .popover { position: absolute; top: 4.6rem; right: 1.3rem; z-index: 40; min-width: 17rem; background: #fff; border-radius: 16px; padding: 1rem 1.1rem;
+        box-shadow: 0 20px 50px -18px var(--navy-faint), 0 4px 12px -6px var(--navy-faint); display: flex; flex-direction: column; gap: 0.7rem; }
       .popover[hidden] { display: none; }
       .pop-name { font-weight: 700; font-size: 1rem; }
+      .pop-top { display: flex; align-items: center; gap: 0.7rem; }
+      .pop-avatar { width: 48px; height: 48px; border-radius: 999px; border: 2px solid var(--pink);
+        display: flex; align-items: center; justify-content: center; font-size: 1.6rem; background: var(--blue-soft); flex: 0 0 auto; }
+      .pop-field { display: flex; flex-direction: column; gap: 0.35rem; }
+      .pop-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--navy-soft); }
+      .pop-nick-row { display: flex; gap: 0.4rem; }
+      .pop-nick-row input { flex: 1 1 auto; min-width: 0; padding: 0.4rem 0.6rem; border: 2px solid var(--navy-faint); border-radius: 10px; color: var(--navy); }
+      .avatar-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.35rem; }
+      .avatar-opt { aspect-ratio: 1; border-radius: 999px; border: 2px solid transparent; font-size: 1.25rem; cursor: pointer;
+        display: flex; align-items: center; justify-content: center; }
+      .avatar-opt:hover { border-color: var(--accent); }
+      .avatar-opt.active { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
 
       /* ===== Two-page reader ===== */
       /* Reading themes = their own surface colour set (not the brand palette). */
@@ -252,8 +264,24 @@
       </section>
 
       <div id="profile-pop" class="popover" hidden>
-        <p id="pop-name" class="pop-name"></p>
-        <p id="pop-level" class="muted"></p>
+        <div class="pop-top">
+          <div id="pop-avatar" class="pop-avatar"></div>
+          <div>
+            <p id="pop-name" class="pop-name"></p>
+            <p id="pop-level" class="muted"></p>
+          </div>
+        </div>
+        <div class="pop-field">
+          <label class="pop-label" for="nickname-input">Nickname</label>
+          <div class="pop-nick-row">
+            <input id="nickname-input" maxlength="20" placeholder="Pick a nickname" />
+            <button id="nickname-save" class="btn-ghost">Save</button>
+          </div>
+        </div>
+        <div class="pop-field">
+          <span class="pop-label">Choose avatar</span>
+          <div id="avatar-grid" class="avatar-grid"></div>
+        </div>
         <button id="signout" class="btn-ghost">Sign out</button>
       </div>
     </main>
@@ -353,6 +381,7 @@
     </div>
 
     <pre id="status" hidden></pre>
+    <script src="./dist/avatars.js"></script>
     <script src="./dist/renderer.js"></script>
   </body>
 </html>
