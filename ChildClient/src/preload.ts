@@ -41,4 +41,8 @@ contextBridge.exposeInMainWorld('child', {
   // Custom frameless-window chrome.
   requestExit: () => ipcRenderer.invoke('app:requestExit'),
   toggleFullscreen: (): Promise<{ fullscreen: boolean }> => ipcRenderer.invoke('window:toggleFullscreen'),
+
+  // Per-child reader display preferences.
+  getPrefs: (childId: string) => ipcRenderer.invoke('prefs:get', childId),
+  savePrefs: (childId: string, prefs: unknown) => ipcRenderer.invoke('prefs:save', childId, prefs),
 });

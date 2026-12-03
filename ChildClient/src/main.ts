@@ -444,6 +444,21 @@ ipcMain.handle('window:toggleFullscreen', () => {
   return { fullscreen: next };
 });
 
+// ----- Per-child reader display preferences (child-owned row) -----
+ipcMain.handle('prefs:get', async (_event, childId: string) => {
+  const { data, error } = await supabase
+    .from('child_display_prefs').select('*').eq('child_id', String(childId)).maybeSingle();
+  if (error) return { prefs: null, error: error.message };
+  return { prefs: data ?? null };
+});
+
+ipcMain.handle('prefs:save', async (_event, childId: string, prefs: Record<string, unknown>) => {
+  const row = { child_id: String(childId), ...prefs, updated_at: new Date().toISOString() };
+  const { error } = await supabase.from('child_display_prefs').upsert(row, { onConflict: 'child_id' });
+  if (error) return { ok: false, error: error.message };
+  return { ok: true };
+});
+
 // Reading session lifecycle (renderer opens/closes a book).
 ipcMain.handle('read:start', async (_event, childId: string, bookId: string) => {
   if (session) return { ok: true, sessionId: session.id };

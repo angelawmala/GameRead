@@ -35,7 +35,10 @@ interface ChildApi {
   onTimeUp(cb: (d: { extra: number }) => void): void;
   requestExit(): Promise<{ ok: boolean }>;
   toggleFullscreen(): Promise<{ fullscreen: boolean }>;
+  getPrefs(childId: string): Promise<{ prefs: DisplayPrefs | null; error?: string }>;
+  savePrefs(childId: string, prefs: DisplayPrefs): Promise<{ ok: boolean; error?: string }>;
 }
+interface DisplayPrefs { theme: string; layout: string; alignment: string; text_size: number; zoom: number; dyslexia: boolean }
 
 function boot(): void {
   const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
@@ -89,6 +92,16 @@ function boot(): void {
     api!.startTimer(c.id).catch((e) => fail('Timer', e));
     loadLibrary(c.id);
     refreshWallet();
+    api!.getPrefs(c.id)
+      .then((r) => {
+        if (r.prefs) prefs = {
+          theme: r.prefs.theme ?? 'paper', layout: r.prefs.layout ?? 'paginated',
+          alignment: r.prefs.alignment ?? 'default', text_size: r.prefs.text_size ?? 3,
+          zoom: r.prefs.zoom ?? 100, dyslexia: !!r.prefs.dyslexia,
+        };
+        applyPrefs(false);
+      })
+      .catch(() => undefined);
     setStatus('Paired — reading time is running.');
   }
 
@@ -126,7 +139,44 @@ function boot(): void {
   let fastFlipStreak = 0;
   let skimTimer = 0;
   let lastColW = 0, lastColH = 0;        // column size last paginated for
-  const MAX_PAGE_CHARS = 6000;           // a page never holds more; bounds measurement cost
+  const MAX_PAGE_CHARS = 9000;           // caps measurement cost (under-fills at worst, never overflows)
+
+  // ----- Display preferences (per child) -----
+  const SIZE_PX = [15, 17, 19, 21, 24];  // text_size 1..5 → base font px
+  const DEFAULT_PREFS: DisplayPrefs = { theme: 'paper', layout: 'paginated', alignment: 'default', text_size: 3, zoom: 100, dyslexia: false };
+  let prefs: DisplayPrefs = { ...DEFAULT_PREFS };
+  let prefsSaveTimer = 0;
+  const effectiveFontPx = (): number => Math.round((SIZE_PX[prefs.text_size - 1] ?? 19) * prefs.zoom / 100);
+
+  function applyPrefs(relayoutNow: boolean): void {
+    const r = el('reader');
+    const cozy = r.classList.contains('cozy') ? ' cozy' : '';
+    r.className = `reader theme-${prefs.theme}${prefs.dyslexia ? ' dyslexia' : ''}${prefs.layout === 'scrollable' ? ' layout-scroll' : ''}${cozy}${readerOpen ? ' open' : ''}`;
+    r.setAttribute('data-align', prefs.alignment);
+    r.style.setProperty('--reader-font-size', effectiveFontPx() + 'px');
+    document.querySelectorAll('.theme-tile').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.theme === prefs.theme));
+    document.querySelectorAll('.opt[data-layout]').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.layout === prefs.layout));
+    document.querySelectorAll('.opt[data-align]').forEach((b) => b.classList.toggle('active', (b as HTMLElement).dataset.align === prefs.alignment));
+    el('size-val').textContent = `${prefs.text_size} / 5`;
+    el('zoom-val').textContent = `${prefs.zoom}%`;
+    (el('dyslexia-toggle') as HTMLInputElement).checked = prefs.dyslexia;
+    if (relayoutNow && readerOpen) renderForLayout();
+  }
+
+  function renderForLayout(): void {
+    if (prefs.layout === 'scrollable') {
+      el('scroll-col').textContent = bookText;
+    } else {
+      lastColW = 0; lastColH = 0; // force a re-paginate (font/width may have changed)
+      relayout();
+    }
+  }
+
+  function persistPrefs(): void {
+    if (!currentChild) return;
+    window.clearTimeout(prefsSaveTimer);
+    prefsSaveTimer = window.setTimeout(() => { api!.savePrefs(currentChild!.id, prefs).catch(() => undefined); }, 400);
+  }
 
   const spreadCount = (): number => Math.max(1, Math.ceil(colPages.length / 2));
 
@@ -234,20 +284,25 @@ function boot(): void {
         el('reader').classList.add('open');
         readerOpen = true; fastFlipStreak = 0; maxPageReached = 1;
         markActivity(); reportReading(true);
-        // Columns need a layout pass before we can measure them — wait until the
-        // page column actually has a size (retry a few frames), then paginate.
-        const layoutWhenReady = (attempt = 0): void => {
-          const sample = el('page-left');
-          if ((sample.clientHeight < 10 || sample.clientWidth < 10) && attempt < 20) {
-            requestAnimationFrame(() => layoutWhenReady(attempt + 1));
-            return;
-          }
-          lastColW = sample.clientWidth; lastColH = sample.clientHeight;
-          colPages = paginateToColumns(bookText);
-          spreadIndex = 0;
-          renderSpread();
-        };
-        requestAnimationFrame(() => layoutWhenReady());
+        if (prefs.layout === 'scrollable') {
+          el('scroll-col').textContent = bookText;
+          el('scroll-view').scrollTop = 0;
+        } else {
+          // Columns need a layout pass before we can measure them — wait until the
+          // page column actually has a size (retry a few frames), then paginate.
+          const layoutWhenReady = (attempt = 0): void => {
+            const sample = el('page-left');
+            if ((sample.clientHeight < 10 || sample.clientWidth < 10) && attempt < 20) {
+              requestAnimationFrame(() => layoutWhenReady(attempt + 1));
+              return;
+            }
+            lastColW = sample.clientWidth; lastColH = sample.clientHeight;
+            colPages = paginateToColumns(bookText);
+            spreadIndex = 0;
+            renderSpread();
+          };
+          requestAnimationFrame(() => layoutWhenReady());
+        }
         api!.startReading(currentChild!.id, book.id).catch((e) => fail('Start reading', e));
         setStatus(`Reading “${book.title}”.`);
       })
@@ -360,7 +415,27 @@ function boot(): void {
   (el('btn-fullscreen') as HTMLButtonElement).onclick = (): void => { void api!.toggleFullscreen(); }; // the OS resize event re-lays out
   (el('btn-reader-size') as HTMLButtonElement).onclick = (): void => { el('reader').classList.toggle('cozy'); relayout(); };
   (el('btn-bookmark') as HTMLButtonElement).onclick = (): void => showSkimMsg('Bookmarks arrive in the next update.');
-  (el('btn-display') as HTMLButtonElement).onclick = (): void => showSkimMsg('Display settings arrive in the next update.');
+
+  // ----- Display settings panel -----
+  (el('btn-display') as HTMLButtonElement).onclick = (): void => {
+    const p = el('display-panel') as HTMLElement; p.hidden = !p.hidden;
+  };
+  (el('dp-close') as HTMLButtonElement).onclick = (): void => { (el('display-panel') as HTMLElement).hidden = true; };
+  document.querySelectorAll('.theme-tile').forEach((b) => {
+    (b as HTMLButtonElement).onclick = (): void => { prefs.theme = (b as HTMLElement).dataset.theme || 'paper'; applyPrefs(false); persistPrefs(); };
+  });
+  document.querySelectorAll('.opt[data-layout]').forEach((b) => {
+    (b as HTMLButtonElement).onclick = (): void => { prefs.layout = (b as HTMLElement).dataset.layout || 'paginated'; applyPrefs(true); persistPrefs(); };
+  });
+  document.querySelectorAll('.opt[data-align]').forEach((b) => {
+    (b as HTMLButtonElement).onclick = (): void => { prefs.alignment = (b as HTMLElement).dataset.align || 'default'; applyPrefs(true); persistPrefs(); };
+  });
+  (el('size-up') as HTMLButtonElement).onclick = (): void => { prefs.text_size = Math.min(5, prefs.text_size + 1); applyPrefs(true); persistPrefs(); };
+  (el('size-down') as HTMLButtonElement).onclick = (): void => { prefs.text_size = Math.max(1, prefs.text_size - 1); applyPrefs(true); persistPrefs(); };
+  (el('zoom-up') as HTMLButtonElement).onclick = (): void => { prefs.zoom = Math.min(150, prefs.zoom + 10); applyPrefs(true); persistPrefs(); };
+  (el('zoom-down') as HTMLButtonElement).onclick = (): void => { prefs.zoom = Math.max(75, prefs.zoom - 10); applyPrefs(true); persistPrefs(); };
+  (el('zoom-reset') as HTMLButtonElement).onclick = (): void => { prefs.zoom = 100; applyPrefs(true); persistPrefs(); };
+  (el('dyslexia-toggle') as HTMLInputElement).onchange = (e): void => { prefs.dyslexia = (e.target as HTMLInputElement).checked; applyPrefs(true); persistPrefs(); };
   function showSkimMsg(msg: string): void {
     const hint = el('skim-hint'); hint.textContent = msg; (hint as HTMLElement).hidden = false;
     window.clearTimeout(skimTimer);
