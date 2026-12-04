@@ -228,6 +228,7 @@ interface Countdown {
   notified1: boolean;
 }
 let countdown: Countdown | null = null;
+let quotaMetToday = false; // today's required reading is done — drives the reading-lock
 
 // "Verified reading" gate (Step 6): the clock only advances while the child is
 // actually reading — the reader is open, the window is focused, and the child
@@ -372,6 +373,7 @@ function reachedQuota(): void {
   if (!countdown) return;
   // Pause at the quota and ask the child what to do next.
   clearInterval(countdown.timer);
+  quotaMetToday = true; // reading done — the reading-lock lifts immediately
   updateMarker({ quotaMet: true }); // quota satisfied — a later kill is no longer a bypass
   notify('GameRead', 'Reading time complete. Leave or keep reading for bonus time?');
   send('timer:timeUp', { extra: countdown.extra });
@@ -593,10 +595,11 @@ function cachePolicy(): void {
 
 async function syncPolicy(childId: string): Promise<void> {
   try {
-    const [rulesR, schedR, rewardR] = await Promise.all([
+    const [rulesR, schedR, rewardR, walletR] = await Promise.all([
       supabase.from('rules').select('kind, exe_name').eq('child_id', childId),
       supabase.from('schedule_blocks').select('day, hour, kind').eq('child_id', childId),
       supabase.from('reward_settings').select('required_minutes').eq('child_id', childId).maybeSingle(),
+      supabase.rpc('get_wallet', { p_child: childId }),
     ]);
     if (rulesR.error) return; // unreadable (offline) — keep the cached policy
     const rules = (rulesR.data ?? []) as { kind: string; exe_name: string }[];
@@ -607,38 +610,86 @@ async function syncPolicy(childId: string): Promise<void> {
       schedule: (schedR.data ?? []) as { day: number; hour: number; kind: string }[],
     };
     policyChildId = childId;
+    const w = Array.isArray(walletR.data) ? walletR.data[0] : walletR.data;
+    const todayRead = (w as { today_read_minutes?: number } | null)?.today_read_minutes ?? 0;
+    quotaMetToday = todayRead >= policy.requiredMinutes;
     cachePolicy();
   } catch { /* offline — keep cached policy */ }
 }
 
-// All running process image names (lowercased) via tasklist (no shell).
-function listProcesses(): Promise<string[]> {
+// Running processes (lowercased image + whether it owns a visible window) via
+// `tasklist /v`. Window info lets the reading-lock target only user-facing apps,
+// never background or shell processes.
+function listProcessesV(): Promise<{ image: string; window: boolean }[]> {
   return new Promise((resolve) => {
-    execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+    execFile('tasklist', ['/v', '/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       if (err || !stdout) { resolve([]); return; }
-      const names: string[] = [];
+      const rows: { image: string; window: boolean }[] = [];
       for (const line of stdout.split(/\r?\n/)) {
-        const m = line.match(/^"([^"]+)"/);
-        if (m) names.push(m[1].toLowerCase());
+        if (!line.startsWith('"')) continue;
+        const parts = line.replace(/^"/, '').replace(/"$/, '').split('","');
+        const image = (parts[0] ?? '').toLowerCase();
+        const title = parts[parts.length - 1] ?? '';
+        if (image) rows.push({ image, window: !!title && title !== 'N/A' });
       }
-      resolve(names);
+      resolve(rows);
     });
   });
 }
 
+// The reading-lock is on during a scheduled lockdown hour, or until today's
+// required reading is met.
+function inLockdownHour(): boolean {
+  if (!policy || policy.schedule.length === 0) return false;
+  const now = new Date();
+  const day = (now.getDay() + 6) % 7; // JS Sun=0..Sat=6 -> Mon=0..Sun=6
+  return policy.schedule.some((s) => s.day === day && s.hour === now.getHours() && s.kind === 'lockdown');
+}
+function quotaMet(): boolean {
+  if (countdown && (countdown.phase === 'overtime' || countdown.remaining <= 0)) return true;
+  return quotaMetToday;
+}
+function isLocked(): boolean {
+  return inLockdownHour() || !quotaMet();
+}
+
+// Non-allowed apps get a grace warning before they close, so the child can
+// return to reading and nothing vanishes without notice.
+const GRACE_MS = 15000;
+const pendingClose = new Map<string, number>();
+
 let enforcing = false;
 async function enforceTick(): Promise<void> {
-  if (enforcing || !policy || !policyChildId || policy.block.length === 0) return;
+  if (enforcing || !policy || !policyChildId) return;
   enforcing = true;
   try {
     const self = selfImage();
-    const seen = new Set<string>();
-    for (const image of await listProcesses()) {
-      if (seen.has(image) || CRITICAL.has(image) || image === self) continue;
-      seen.add(image);
-      if (policy.block.includes(image)) {
+    const locked = isLocked();
+    const procs = await listProcessesV();
+    const running = new Set(procs.map((p) => p.image));
+    const windowed = new Set(procs.filter((p) => p.window).map((p) => p.image));
+    // forget pending closes that are gone, now allowed, or no longer locked
+    for (const img of [...pendingClose.keys()]) {
+      if (!locked || !windowed.has(img) || policy.allow.includes(img)) pendingClose.delete(img);
+    }
+    for (const image of running) {
+      if (CRITICAL.has(image) || image === self) continue;
+      if (policy.block.includes(image)) {            // Blocked: always, immediately
         const { ok } = await closeImage(image);
         if (ok) notify('GameRead', `"${image}" is blocked and was closed.`);
+        continue;
+      }
+      // Reading-lock: close non-allowed windowed apps after a grace warning.
+      if (locked && windowed.has(image) && !policy.allow.includes(image)) {
+        const since = pendingClose.get(image);
+        if (since === undefined) {
+          pendingClose.set(image, Date.now());
+          notify('GameRead', `Reading time isn't finished — "${image}" will close in 15s. Open GameRead to keep reading.`);
+        } else if (Date.now() - since >= GRACE_MS) {
+          const { ok } = await closeImage(image);
+          if (ok) notify('GameRead', `"${image}" closed — finish your reading time first.`);
+          pendingClose.delete(image);
+        }
       }
     }
   } catch { /* ignore a bad scan; retry next tick */ }
