@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Notification, Menu } from 'electron';
 import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { supabase } from './supabaseClient';
 import { listQueue, enqueueSession, removeSession } from './sessionQueue';
 import { readMarker, writeMarker, updateMarker, clearMarker, shouldReportCrash } from './shutdownMarker';
@@ -144,6 +145,7 @@ ipcMain.handle('pair:status', async () => {
   const { data: profile } = await supabase.from('profiles').select('child_id').eq('id', user.id).maybeSingle();
   const childId = (profile as { child_id: string | null } | null)?.child_id ?? null;
   if (!childId) return { paired: false };
+  void syncPolicy(childId); startEnforcement(); // keep app-enforcement rules current
   const { data: child } = await supabase
     .from('children').select('id, name, family_code, reading_level, avatar_key, nickname').eq('id', childId).maybeSingle();
   return { paired: Boolean(child), child };
@@ -205,6 +207,7 @@ ipcMain.handle('verify:parentEditBlocked', async (_event, childId: string) => {
 
 ipcMain.handle('pair:signOut', async () => {
   stopTimer();
+  stopEnforcement(); policy = null; policyChildId = null; // stop enforcing once unpaired
   await supabase.auth.signOut();
   return { ok: true };
 });
@@ -552,13 +555,124 @@ ipcMain.handle('play:end', async (_event, childId: string) => {
   return { ok: true };
 });
 
+// ===== Step 13: app enforcement (reading-lock) =====
+// The parent's app rules / schedule / required-minutes are synced here and
+// cached to disk for offline use. A ~2s scan then closes offending apps.
+// Slice 1 enforces only the Blocked list (always). The allow-list reading-lock
+// (close non-allowed apps until the quota is met / outside lockdown hours)
+// builds on this. Hard safety: never touch Windows system processes or GameRead.
+interface Policy {
+  block: string[];   // lowercased exe names the parent always blocks
+  allow: string[];   // lowercased exe names allowed during a reading-lock (slice 2)
+  requiredMinutes: number;
+  schedule: { day: number; hour: number; kind: string }[]; // 'reading' | 'lockdown' (slice 2)
+}
+let policy: Policy | null = null;
+let policyChildId: string | null = null;
+
+// OS shell + core Windows services + GameRead itself are never closed.
+const CRITICAL = new Set<string>([
+  'explorer.exe', 'dwm.exe', 'winlogon.exe', 'wininit.exe', 'csrss.exe', 'smss.exe',
+  'services.exe', 'lsass.exe', 'lsaiso.exe', 'svchost.exe', 'fontdrvhost.exe', 'sihost.exe',
+  'ctfmon.exe', 'taskhostw.exe', 'runtimebroker.exe', 'searchhost.exe', 'searchapp.exe',
+  'startmenuexperiencehost.exe', 'shellexperiencehost.exe', 'textinputhost.exe',
+  'applicationframehost.exe', 'systemsettings.exe', 'dllhost.exe', 'conhost.exe',
+  'audiodg.exe', 'spoolsv.exe', 'system', 'registry', 'memory compression', 'electron.exe',
+]);
+function selfImage(): string {
+  try { return (process.execPath.split(/[\\/]/).pop() ?? '').toLowerCase(); } catch { return ''; }
+}
+
+const policyFile = (): string => join(app.getPath('userData'), 'gameread-policy.json');
+function loadCachedPolicy(): void {
+  try { policy = JSON.parse(readFileSync(policyFile(), 'utf8')) as Policy; } catch { /* none yet */ }
+}
+function cachePolicy(): void {
+  try { if (policy) writeFileSync(policyFile(), JSON.stringify(policy)); } catch { /* best-effort */ }
+}
+
+async function syncPolicy(childId: string): Promise<void> {
+  try {
+    const [rulesR, schedR, rewardR] = await Promise.all([
+      supabase.from('rules').select('kind, exe_name').eq('child_id', childId),
+      supabase.from('schedule_blocks').select('day, hour, kind').eq('child_id', childId),
+      supabase.from('reward_settings').select('required_minutes').eq('child_id', childId).maybeSingle(),
+    ]);
+    if (rulesR.error) return; // unreadable (offline) — keep the cached policy
+    const rules = (rulesR.data ?? []) as { kind: string; exe_name: string }[];
+    policy = {
+      block: rules.filter((r) => r.kind === 'block').map((r) => r.exe_name.toLowerCase()),
+      allow: rules.filter((r) => r.kind === 'allow').map((r) => r.exe_name.toLowerCase()),
+      requiredMinutes: (rewardR.data as { required_minutes: number } | null)?.required_minutes ?? 20,
+      schedule: (schedR.data ?? []) as { day: number; hour: number; kind: string }[],
+    };
+    policyChildId = childId;
+    cachePolicy();
+  } catch { /* offline — keep cached policy */ }
+}
+
+// All running process image names (lowercased) via tasklist (no shell).
+function listProcesses(): Promise<string[]> {
+  return new Promise((resolve) => {
+    execFile('tasklist', ['/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+      if (err || !stdout) { resolve([]); return; }
+      const names: string[] = [];
+      for (const line of stdout.split(/\r?\n/)) {
+        const m = line.match(/^"([^"]+)"/);
+        if (m) names.push(m[1].toLowerCase());
+      }
+      resolve(names);
+    });
+  });
+}
+
+let enforcing = false;
+async function enforceTick(): Promise<void> {
+  if (enforcing || !policy || !policyChildId || policy.block.length === 0) return;
+  enforcing = true;
+  try {
+    const self = selfImage();
+    const seen = new Set<string>();
+    for (const image of await listProcesses()) {
+      if (seen.has(image) || CRITICAL.has(image) || image === self) continue;
+      seen.add(image);
+      if (policy.block.includes(image)) {
+        const { ok } = await closeImage(image);
+        if (ok) notify('GameRead', `"${image}" is blocked and was closed.`);
+      }
+    }
+  } catch { /* ignore a bad scan; retry next tick */ }
+  finally { enforcing = false; }
+}
+
+let enforceTimer: NodeJS.Timeout | null = null;
+function startEnforcement(): void {
+  if (!enforceTimer) enforceTimer = setInterval(() => { void enforceTick(); }, 2000);
+}
+function stopEnforcement(): void {
+  if (enforceTimer) { clearInterval(enforceTimer); enforceTimer = null; }
+}
+
 app.setAppUserModelId('com.gameread.child');
 
 void app.whenReady().then(async () => {
   createWindow();
+  loadCachedPolicy(); // enforce from the last-synced rules even while offline
   try { await ensureAnonSession(); } catch { /* offline — queue flushes later */ }
   void reportCrashIfAny();
   void flushQueue();
+  // Step 13: load the paired child's policy, then scan on an interval.
+  try {
+    const { data: u } = await supabase.auth.getUser();
+    const uid = u.user?.id;
+    if (uid) {
+      const { data: prof } = await supabase.from('profiles').select('child_id').eq('id', uid).maybeSingle();
+      const cid = (prof as { child_id: string | null } | null)?.child_id ?? null;
+      if (cid) await syncPolicy(cid);
+    }
+  } catch { /* offline — use cached policy */ }
+  startEnforcement();
+  setInterval(() => { if (policyChildId) void syncPolicy(policyChildId); }, 60_000);
 });
 
 // A marker left behind by a previous run means the app was killed mid-session
