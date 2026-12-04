@@ -453,18 +453,73 @@ function boot(): void {
     return wrap;
   }
 
+  // Featured book — big split card: landscape cover + white panel with a coral Continue button.
+  function heroEl(book: AssignedBook): HTMLElement {
+    const hero = document.createElement('div'); hero.className = 'hero';
+    const cover = document.createElement('button'); cover.className = 'hero-cover'; cover.type = 'button';
+    cover.style.background = book.cover_color || 'var(--blue-deep)';
+    cover.setAttribute('aria-label', `Open ${book.title}`);
+    const accent = document.createElement('div'); accent.className = 'cover-accent'; accent.style.background = book.cover_accent || 'var(--pink)';
+    const motif = document.createElement('span'); motif.className = 'cover-motif'; motif.textContent = MOTIF[book.cover_motif] || '📖';
+    cover.append(accent, motif);
+    cover.onclick = (): void => openBook(book);
+    const panel = document.createElement('div'); panel.className = 'hero-panel';
+    const t = document.createElement('div'); t.className = 'hero-title'; t.textContent = book.title;
+    const sub = document.createElement('div'); sub.className = 'hero-sub';
+    sub.textContent = `${book.author || 'Unknown author'} · ${book.total_pages} pages`;
+    const cont = document.createElement('button'); cont.className = 'hero-continue'; cont.type = 'button'; cont.textContent = 'Continue Reading ▸';
+    cont.onclick = (): void => openBook(book);
+    panel.append(t, sub, cont);
+    hero.append(cover, panel);
+    return hero;
+  }
+
+  // Tinted placeholder tiles keep the shelf vibrant when few books are assigned.
+  const EMPTY_TINTS = ['var(--blue-soft)', 'var(--pink-soft)', 'var(--mint-soft)', 'var(--coral-soft)'];
+  function emptyTileEl(i: number): HTMLElement {
+    const d = document.createElement('div'); d.className = 'tile-empty';
+    d.style.background = EMPTY_TINTS[i % EMPTY_TINTS.length]; d.textContent = '＋'; d.setAttribute('aria-hidden', 'true');
+    return d;
+  }
+
+  let libState: { books: AssignedBook[]; featuredIdx: number } | null = null;
+
+  function clearLibGrid(box: HTMLElement): void {
+    box.classList.remove('lib-grid'); box.style.gridTemplateColumns = ''; box.style.gridTemplateRows = '';
+  }
+
+  // Shelf = the hero (book being read) spanning a 2x2 block — twice a tile's height —
+  // with six tiles (2 rows x 3 cols) beside it, in a fixed 5-col x 2-row grid that
+  // stretches via 1fr to fit the window at any size.
+  function layoutLibrary(): void {
+    const box = el('library');
+    if (!libState) return;
+    const { books, featuredIdx } = libState;
+    box.textContent = '';
+    box.classList.add('lib-grid');
+    if (featuredIdx >= 0) box.append(heroEl(books[featuredIdx]));
+    const rest = books.filter((_, i) => i !== featuredIdx);
+    rest.forEach((b) => box.append(bookEl(b, false)));
+    const slots = featuredIdx >= 0 ? 6 : 10;
+    for (let k = rest.length; k < slots; k++) box.append(emptyTileEl(k));
+  }
+
   function loadLibrary(childId: string): void {
     const box = el('library');
+    clearLibGrid(box);
     box.innerHTML = '<p class="library-state">Loading your books…</p>';
     api!.assignedBooks(childId)
       .then((r) => {
-        box.textContent = '';
-        if (r.error) { box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; return; }
-        if (!r.books || r.books.length === 0) { box.innerHTML = '<p class="library-state">No books yet, ask a grown-up.</p>'; return; }
-        const latestIdx = r.books.findIndex((b) => b.last_read_at);
-        r.books.forEach((book, i) => box.append(bookEl(book, i === latestIdx)));
+        if (r.error) { libState = null; clearLibGrid(box); box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; return; }
+        if (!r.books || r.books.length === 0) { libState = null; clearLibGrid(box); box.innerHTML = '<p class="library-state">No books yet, ask a grown-up.</p>'; return; }
+        const books = r.books;
+        const latestIdx = books.findIndex((b) => b.last_read_at);
+        const latest = latestIdx >= 0 ? books[latestIdx] : null;
+        const featuredIdx = latest && !(latest.total_pages > 0 && latest.current_page >= latest.total_pages) ? latestIdx : -1;
+        libState = { books, featuredIdx };
+        layoutLibrary();
       })
-      .catch(() => { box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; });
+      .catch(() => { libState = null; clearLibGrid(box); box.innerHTML = '<p class="library-state">Couldn’t load your books — check your connection and try again.</p>'; });
   }
 
   function closeReader(): void {

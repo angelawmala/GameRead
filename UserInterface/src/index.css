@@ -9,7 +9,7 @@
     font-size: 16px;
   }
   :focus-visible {
-    outline: 3px solid theme('colors.accent.DEFAULT');
+    outline: 3px solid theme('colors.focus');
     outline-offset: 2px;
     border-radius: 8px;
   }

@@ -7,7 +7,7 @@ const tones: Record<Tone, string> = {
   pink: 'bg-pink text-navy',
   cream: 'bg-cream text-navy',
   navy: 'bg-navy text-cream',
-  ok: 'bg-[#D6F0E2] text-ok',
+  ok: 'bg-mint-soft text-ok',
   warn: 'bg-[#FBE7C6] text-warn',
   danger: 'bg-[#F9D9D6] text-danger',
 };

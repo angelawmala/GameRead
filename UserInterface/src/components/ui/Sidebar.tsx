@@ -16,8 +16,8 @@ export function Sidebar({ items, settingsTo, variant = 'plain', subtitle, footer
   return (
     <nav
       aria-label="Main"
-      className={cn('flex w-[200px] shrink-0 flex-col items-center gap-8 py-8',
-        variant === 'card' && 'rounded-card bg-blue px-0', className)}
+      className={cn('flex w-64 shrink-0 flex-col items-center gap-8 py-8',
+        variant === 'card' && 'rounded-card bg-blue px-6', className)}
     >
       <Logo subtitle={subtitle} className="scale-[0.8] origin-top" />
       <ul className="flex w-full flex-1 flex-col gap-1">
@@ -27,7 +27,7 @@ export function Sidebar({ items, settingsTo, variant = 'plain', subtitle, footer
               to={it.to} end={it.end}
               className={({ isActive }) => cn(
                 'flex h-11 w-full items-center justify-center gap-2 text-base uppercase tracking-wide transition-colors',
-                isActive ? 'bg-accent font-semibold text-white' : 'hover:bg-navy-faint',
+                isActive ? 'bg-amber font-semibold text-navy' : 'hover:bg-navy-faint',
               )}
             >
               {it.label}
@@ -36,10 +36,11 @@ export function Sidebar({ items, settingsTo, variant = 'plain', subtitle, footer
           </li>
         ))}
       </ul>
+      <hr className="w-full border-0 border-t border-navy/20" aria-hidden />
       <NavLink
         to={settingsTo}
         className={({ isActive }) => cn(
-          'flex h-11 w-full items-center justify-center gap-3 text-base uppercase tracking-wide',
+          'flex h-11 w-full items-center justify-center gap-2 text-base uppercase tracking-wide',
           isActive ? 'bg-accent font-semibold text-white' : 'hover:bg-navy-faint',
         )}
       >

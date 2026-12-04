@@ -40,7 +40,7 @@ export function DashboardPage() {
           </div>
         </div>
         {children.length > 0 && (
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
             <span className="text-sm font-medium text-navy">Active child:</span>
             <select
               value={childId ?? ''} onChange={(e) => setChildId(e.target.value)}
@@ -94,10 +94,10 @@ export function DashboardPage() {
           ) : (
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={chartData}>
-                <XAxis dataKey="month" stroke="#1E293B" fontSize={12} />
-                <YAxis stroke="#1E293B" fontSize={12} />
+                <XAxis dataKey="month" stroke="#0B4470" fontSize={12} />
+                <YAxis stroke="#0B4470" fontSize={12} />
                 <Tooltip />
-                <Bar dataKey="pages" fill="#4F46E5" radius={[4, 4, 0, 0]} />
+                <Bar dataKey="pages" fill="#FFB800" radius={[4, 4, 0, 0]} />
               </BarChart>
             </ResponsiveContainer>
           )}
