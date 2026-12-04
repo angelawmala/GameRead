@@ -20,13 +20,21 @@ const widths = { sm: 'max-w-sm', md: 'max-w-lg', lg: 'max-w-3xl' } as const;
 
 export function Modal({ open, onClose, title, children, footer, dismissible = true, size = 'md', tone = 'cream' }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  // Hold the latest callback/flag in refs so the focus effect depends only on `open`.
+  // Parents pass an inline onClose, so a new identity on every keystroke-driven re-render
+  // would otherwise re-run this effect and move focus from the input back to the panel,
+  // forcing the user to re-click the field after each letter.
+  const onCloseRef = useRef(onClose);
+  const dismissibleRef = useRef(dismissible);
+  onCloseRef.current = onClose;
+  dismissibleRef.current = dismissible;
 
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement as HTMLElement | null;
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape' && dismissible) onClose();
+      if (e.key === 'Escape' && dismissibleRef.current) onCloseRef.current();
       if (e.key === 'Tab' && panelRef.current) {
         const f = panelRef.current.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
@@ -39,7 +47,7 @@ export function Modal({ open, onClose, title, children, footer, dismissible = tr
     };
     document.addEventListener('keydown', onKey);
     return () => { document.removeEventListener('keydown', onKey); previous?.focus(); };
-  }, [open, dismissible, onClose]);
+  }, [open]);
 
   if (!open) return null;
   return createPortal(
