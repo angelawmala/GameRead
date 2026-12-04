@@ -3,6 +3,7 @@ import { Plus, Trash2, BookOpen, Upload } from 'lucide-react';
 import { Card, Button, Input, Select, Modal, ConfirmDialog, BookCover, DataState, useToast } from '@/components/ui';
 import { useBooks, useBookContent } from '@/hooks/queries';
 import { useAddBook, useRemoveBook } from '@/hooks/mutations';
+import { extractMeta } from '@/lib/ingest';
 import type { ReadingLevel } from '@/types/db';
 
 const ALLOWED = ['pdf', 'docx', 'epub', 'txt', 'md', 'markdown', 'html', 'htm'];
@@ -24,6 +25,7 @@ export function LibraryPage() {
   const [author, setAuthor] = useState('');
   const [level, setLevel] = useState<ReadingLevel>('Beginner');
   const [file, setFile] = useState<File | null>(null);
+  const [metaNote, setMetaNote] = useState('');
   const [consent, setConsent] = useState(false);
   const [formError, setFormError] = useState('');
   const [removeId, setRemoveId] = useState<string | null>(null);
@@ -33,7 +35,7 @@ export function LibraryPage() {
   const viewBook = books.find((b) => b.id === viewId);
 
   const reset = (): void => {
-    setTitle(''); setAuthor(''); setLevel('Beginner'); setFile(null); setConsent(false); setFormError('');
+    setTitle(''); setAuthor(''); setLevel('Beginner'); setFile(null); setConsent(false); setFormError(''); setMetaNote('');
   };
 
   const submit = (e: FormEvent): void => {
@@ -125,9 +127,21 @@ export function LibraryPage() {
               <input
                 type="file" className="hidden"
                 accept=".pdf,.docx,.epub,.txt,.md,.markdown,.html,.htm"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  setFile(f);
+                  setMetaNote('');
+                  if (!f) return;
+                  void extractMeta(f).then((meta) => {
+                    const notes: string[] = [];
+                    if (meta.title && !title.trim()) { setTitle(meta.title); notes.push('title'); }
+                    if (meta.author && !author.trim()) { setAuthor(meta.author); notes.push('author'); }
+                    if (notes.length) setMetaNote(`Filled ${notes.join(' and ')} from the file — edit if needed.`);
+                  });
+                }}
               />
             </label>
+            {metaNote && <p className="text-xs text-ok">{metaNote}</p>}
           </div>
           <label className="flex items-start gap-2 text-sm text-navy">
             <input type="checkbox" className="mt-1 h-4 w-4" checked={consent} onChange={(e) => setConsent(e.target.checked)} />
