@@ -15,7 +15,7 @@ import { PlaytimePage } from '@/features/parent/PlaytimePage';
 import { SettingsPage } from '@/features/parent/SettingsPage';
 
 /**
- * The single, flat route table with Jules's authentication & role guards.
+ * The single, flat route table with authentication and role guards.
  */
 export function AppRoutes() {
   return (
