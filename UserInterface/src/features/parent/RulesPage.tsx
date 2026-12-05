@@ -1,9 +1,10 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
-import { Sliders, Clock, Shield, Check, Plus, Trash2, Timer, KeyRound } from 'lucide-react';
+import { Sliders, Clock, Shield, Check, Plus, Trash2, Timer, KeyRound, Monitor } from 'lucide-react';
 import { Card, Button, Input, Select, useToast } from '@/components/ui';
 import { useActiveChild } from '@/hooks/useActiveChild';
-import { useRules, useSchedule, useRewardSettings, useExitPinSet } from '@/hooks/queries';
+import { useRules, useDeviceApps, useSchedule, useRewardSettings, useExitPinSet } from '@/hooks/queries';
 import { useAddRule, useRemoveRule, useSaveSchedule, useSaveRewards, useSetExitPin } from '@/hooks/mutations';
+import { friendlyAppName } from '@/lib/appNames';
 import type { RuleKind, ScheduleKind } from '@/types/db';
 
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -12,6 +13,7 @@ const HOURS = Array.from({ length: 16 }, (_, i) => i + 6); // 06:00–21:00
 function AppsTab({ childId }: { childId: string | undefined }) {
   const toast = useToast();
   const { data: rules = [] } = useRules(childId);
+  const { data: detected = [] } = useDeviceApps(childId);
   const addRule = useAddRule();
   const removeRule = useRemoveRule();
   const [exe, setExe] = useState('');
@@ -26,6 +28,14 @@ function AppsTab({ childId }: { childId: string | undefined }) {
     });
   };
 
+  const quickAdd = (k: RuleKind, exeName: string): void => {
+    if (!childId) return;
+    addRule.mutate({ child_id: childId, kind: k, exe_name: exeName }, {
+      onSuccess: () => toast.success(`${exeName} ${k === 'allow' ? 'allowed' : 'blocked'}.`),
+      onError: (err) => toast.error(err.message),
+    });
+  };
+
   const cols = [
     { title: 'Allowed', tone: 'text-success', list: rules.filter((r) => r.kind === 'allow') },
     { title: 'Blocked', tone: 'text-danger', list: rules.filter((r) => r.kind === 'block') },
@@ -34,10 +44,42 @@ function AppsTab({ childId }: { childId: string | undefined }) {
   return (
     <div className="space-y-6">
       <form onSubmit={add} className="flex flex-wrap items-end gap-2 rounded-card bg-white p-4 shadow-window">
-        <div className="min-w-[180px] flex-1"><Input label="Application (.exe)" value={exe} onChange={(e) => setExe(e.target.value)} placeholder="e.g. Roblox.exe" /></div>
+        <div className="min-w-[180px] flex-1"><Input label="Application (.exe)" value={exe} onChange={(e) => setExe(e.target.value)} placeholder="e.g. Code.exe" hint="Exact process name (Task Manager → Details), or pick one below." /></div>
         <div className="w-40"><Select label="Type" value={kind} onChange={(e) => setKind(e.target.value as RuleKind)} options={[{ value: 'block', label: 'Block' }, { value: 'allow', label: 'Allow' }]} /></div>
         <Button variant="primary" type="submit" className="h-12" loading={addRule.isPending} disabled={!childId}><Plus className="mr-1 h-4 w-4" /> Add</Button>
       </form>
+
+      <Card className="space-y-3 bg-white p-6 shadow-window">
+        <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><Monitor className="h-5 w-5 text-accent" /> Detected on this device</h2>
+        <p className="text-sm text-navy-soft">Apps the child's device is running right now. Allow or Block uses the exact process name — no typing.</p>
+        {detected.length === 0 ? (
+          <p className="text-sm text-navy-soft">Nothing reported yet. Open the child app (and a few apps) and check back in a minute.</p>
+        ) : (
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {detected.map((d) => {
+              const existing = rules.find((r) => r.exe_name.toLowerCase() === d.exe_name.toLowerCase());
+              return (
+                <li key={d.exe_name} className="flex items-center justify-between gap-2 rounded-card border border-navy/10 bg-cream/30 px-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-navy">{friendlyAppName(d.exe_name)}</p>
+                    <p className="truncate font-mono text-xs text-navy-soft">{d.exe_name}</p>
+                  </div>
+                  {existing ? (
+                    <span className={`shrink-0 rounded-pill px-2.5 py-0.5 text-xs font-semibold ${existing.kind === 'allow' ? 'bg-ok/10 text-ok' : 'bg-danger/10 text-danger'}`}>
+                      {existing.kind === 'allow' ? 'Allowed' : 'Blocked'}
+                    </span>
+                  ) : (
+                    <div className="flex shrink-0 gap-1">
+                      <Button variant="ghost" className="h-8 text-xs text-ok" onClick={() => quickAdd('allow', d.exe_name)}>Allow</Button>
+                      <Button variant="ghost" className="h-8 text-xs text-danger" onClick={() => quickAdd('block', d.exe_name)}>Block</Button>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
       <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
         {cols.map((col) => (
           <Card key={col.title} className="space-y-3 bg-white p-6 shadow-window">

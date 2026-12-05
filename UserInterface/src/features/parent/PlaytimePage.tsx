@@ -102,7 +102,7 @@ export function PlaytimePage() {
         <Card className="space-y-4 bg-white p-6 shadow-window">
           <h2 className="flex items-center gap-2 text-lg font-semibold text-navy"><ShieldAlert className="h-5 w-5 text-danger" /> Tamper &amp; Security Feed</h2>
           <DataState isLoading={alertsLoading} error={alertsError ? alertsErr : undefined} isEmpty={alerts.length === 0}
-            emptyMessage="No alerts. These appear when the device agent reports tampering.">
+            emptyMessage="No alerts yet. These appear if the child's device is tampered with.">
             <div className="space-y-3">
               {alerts.map((al) => (
                 <div key={al.id} className="flex items-center justify-between gap-4 rounded-card border border-navy/10 bg-cream/30 p-4">

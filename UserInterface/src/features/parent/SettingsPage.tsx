@@ -15,13 +15,13 @@ export function SettingsPage() {
   const [reportFrequency, setReportFrequency] = useState('weekly');
 
   const handleSaveSettings = () => {
-    toast.success('Preferences saved successfully!');
+    toast.success('Preferences saved.');
   };
 
   const handleSignOut = () => {
     signOutMutation.mutate(undefined, {
       onSuccess: () => {
-        toast.success('Signed out successfully');
+        toast.success('Signed out.');
         navigate('/');
       },
       onError: (err) => toast.error(err.message),
@@ -104,7 +104,7 @@ export function SettingsPage() {
           <Button
             variant="solid"
             className="text-xs h-9 text-danger hover:bg-danger/10 border border-danger/20"
-            onClick={() => toast.error('Child data deletion requires guardian verification.')}
+            onClick={() => toast.error("Deleting a child's data isn't available yet.")}
           >
             <Trash2 className="h-3.5 w-3.5 mr-1.5" /> Delete Child Data
           </Button>

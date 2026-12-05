@@ -3,7 +3,7 @@ import { supabase } from './supabaseClient';
 import type { Database } from '@/types/supabase';
 import { ingest, generateCover } from '@/lib/ingest';
 import type {
-  Alert, Assignment, Book, BookProgress, Child, LedgerEntry,
+  Alert, Assignment, Book, BookProgress, Child, DeviceApp, LedgerEntry,
   LiveState, Preferences, Profile, ReadingSession, Rule, RewardSettings, ScheduleBlock,
   Stats, Wallet,
 } from '@/types/db';
@@ -331,6 +331,14 @@ export const supabaseApi: GameReadApi = {
     },
     async remove(id) {
       fail((await supabase.from('rules').delete().eq('id', id)).error);
+    },
+  },
+
+  deviceApps: {
+    async list(childId) {
+      const { data, error } = await supabase.from('device_apps').select('*').eq('child_id', childId).order('exe_name');
+      fail(error);
+      return (data ?? []) as DeviceApp[];
     },
   },
 

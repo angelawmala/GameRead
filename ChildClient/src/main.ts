@@ -12,22 +12,9 @@ import { readMarker, writeMarker, updateMarker, clearMarker, shouldReportCrash }
  * authoritative reading clock) lives here; the renderer reaches a narrow,
  * context-isolated bridge (see preload.ts) and never touches Node or tokens.
  *
- * Safety: closing is restricted to the approved test apps (Notepad / Calculator).
- * It will never touch Windows system processes, this app, or developer tools.
+ * Safety: app-closing (Step 13 enforcement) never touches Windows system
+ * processes, GameRead itself, or non-user-owned processes.
  */
-const CLOSE_ALLOWLIST = new Set(['notepad.exe', 'calc.exe', 'calculatorapp.exe', 'win32calc.exe']);
-const IMAGE_RE = /^[a-z0-9 ._-]+\.exe$/i;
-
-function isRunning(image: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (!IMAGE_RE.test(image)) { resolve(false); return; }
-    // execFile (no shell) with an argument array prevents command injection via the image name.
-    execFile('tasklist', ['/FI', `IMAGENAME eq ${image}`, '/NH'], { windowsHide: true }, (err, stdout) => {
-      resolve(!err && stdout.toLowerCase().includes(image.toLowerCase()));
-    });
-  });
-}
-
 function closeImage(image: string): Promise<{ ok: boolean; output: string }> {
   return new Promise((resolve) => {
     execFile('taskkill', ['/IM', image, '/F'], { windowsHide: true }, (err, stdout, stderr) => {
@@ -106,16 +93,6 @@ function send(channel: string, payload: unknown): void {
 function notify(title: string, body: string): void {
   if (Notification.isSupported()) new Notification({ title, body }).show();
 }
-
-ipcMain.handle('process:detect', (_event, image: string) => isRunning(String(image).toLowerCase()));
-
-ipcMain.handle('process:close', (_event, image: string) => {
-  const name = String(image).toLowerCase();
-  if (!CLOSE_ALLOWLIST.has(name)) {
-    return { ok: false, output: `Refused: "${image}" is not in the Notepad / Calculator test allowlist.` };
-  }
-  return closeImage(name);
-});
 
 // ----- Supabase pairing + read-only verification (Step 3) -----
 
@@ -620,21 +597,36 @@ async function syncPolicy(childId: string): Promise<void> {
 // Running processes (lowercased image + whether it owns a visible window) via
 // `tasklist /v`. Window info lets the reading-lock target only user-facing apps,
 // never background or shell processes.
-function listProcessesV(): Promise<{ image: string; window: boolean }[]> {
+function listProcessesV(): Promise<{ image: string; title: string; user: string }[]> {
   return new Promise((resolve) => {
     execFile('tasklist', ['/v', '/fo', 'csv', '/nh'], { windowsHide: true, maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
       if (err || !stdout) { resolve([]); return; }
-      const rows: { image: string; window: boolean }[] = [];
+      const rows: { image: string; title: string; user: string }[] = [];
       for (const line of stdout.split(/\r?\n/)) {
         if (!line.startsWith('"')) continue;
-        const parts = line.replace(/^"/, '').replace(/"$/, '').split('","');
-        const image = (parts[0] ?? '').toLowerCase();
-        const title = parts[parts.length - 1] ?? '';
-        if (image) rows.push({ image, window: !!title && title !== 'N/A' });
+        const parts = line.replace(/^"/, '').replace(/"$/, '').split('","'); // image kept in original case
+        const image = parts[0] ?? '';
+        const user = parts[6] ?? '';
+        const raw = parts[parts.length - 1] ?? '';
+        if (image) rows.push({ image, title: raw && raw !== 'N/A' ? raw : '', user });
       }
       resolve(rows);
     });
   });
+}
+
+// Only the signed-in user's own apps are ever reported or targeted; SYSTEM,
+// service, and window-station accounts are excluded, so the parent never sees
+// or can close an OS/system process.
+function isUserProc(user: string): boolean {
+  const u = (user || '').trim().toLowerCase();
+  if (!u || u === 'n/a') return false;
+  const slash = u.lastIndexOf('\\');
+  const domain = slash >= 0 ? u.slice(0, u.indexOf('\\')) : '';
+  const acct = slash >= 0 ? u.slice(slash + 1) : u;
+  if (domain === 'nt authority' || domain === 'window manager' || domain === 'font driver host') return false;
+  if (acct === 'system' || acct === 'local service' || acct === 'network service') return false;
+  return true;
 }
 
 // The reading-lock is on during a scheduled lockdown hour, or until today's
@@ -666,29 +658,31 @@ async function enforceTick(): Promise<void> {
     const self = selfImage();
     const locked = isLocked();
     const procs = await listProcessesV();
-    const running = new Set(procs.map((p) => p.image));
-    const windowed = new Set(procs.filter((p) => p.window).map((p) => p.image));
+    const windowed = new Set(procs.filter((p) => p.title && isUserProc(p.user)).map((p) => p.image.toLowerCase()));
     // forget pending closes that are gone, now allowed, or no longer locked
     for (const img of [...pendingClose.keys()]) {
       if (!locked || !windowed.has(img) || policy.allow.includes(img)) pendingClose.delete(img);
     }
-    for (const image of running) {
-      if (CRITICAL.has(image) || image === self) continue;
-      if (policy.block.includes(image)) {            // Blocked: always, immediately
-        const { ok } = await closeImage(image);
-        if (ok) notify('GameRead', `"${image}" is blocked and was closed.`);
+    const seen = new Set<string>();
+    for (const p of procs) {
+      const img = p.image.toLowerCase();
+      if (seen.has(img) || CRITICAL.has(img) || img === self) continue;
+      seen.add(img);
+      if (policy.block.includes(img)) {              // Blocked: always, immediately
+        const { ok } = await closeImage(img);
+        if (ok) notify('GameRead', `"${p.image}" is blocked and was closed.`);
         continue;
       }
       // Reading-lock: close non-allowed windowed apps after a grace warning.
-      if (locked && windowed.has(image) && !policy.allow.includes(image)) {
-        const since = pendingClose.get(image);
+      if (locked && windowed.has(img) && !policy.allow.includes(img)) {
+        const since = pendingClose.get(img);
         if (since === undefined) {
-          pendingClose.set(image, Date.now());
-          notify('GameRead', `Reading time isn't finished — "${image}" will close in 15s. Open GameRead to keep reading.`);
+          pendingClose.set(img, Date.now());
+          notify('GameRead', `Reading time isn't finished — "${p.image}" will close in 15s. Open GameRead to keep reading.`);
         } else if (Date.now() - since >= GRACE_MS) {
-          const { ok } = await closeImage(image);
-          if (ok) notify('GameRead', `"${image}" closed — finish your reading time first.`);
-          pendingClose.delete(image);
+          const { ok } = await closeImage(img);
+          if (ok) notify('GameRead', `"${p.image}" closed — finish your reading time first.`);
+          pendingClose.delete(img);
         }
       }
     }
@@ -696,12 +690,33 @@ async function enforceTick(): Promise<void> {
   finally { enforcing = false; }
 }
 
+// Report the currently-running windowed apps so the parent can pick exact
+// process names to allow/block (no more guessing "VS Code.exe" vs "Code.exe").
+async function reportDeviceApps(): Promise<void> {
+  if (!policyChildId) return;
+  try {
+    const self = selfImage();
+    const seen = new Set<string>();
+    const apps: { exe: string; title: string }[] = [];
+    for (const p of await listProcessesV()) {
+      const lc = p.image.toLowerCase();
+      if (!p.title || !isUserProc(p.user) || CRITICAL.has(lc) || lc === self || seen.has(lc)) continue;
+      seen.add(lc);
+      apps.push({ exe: p.image, title: p.title });
+    }
+    await supabase.rpc('report_device_apps', { p_child: policyChildId, p_apps: apps });
+  } catch { /* best-effort; offline is fine */ }
+}
+
 let enforceTimer: NodeJS.Timeout | null = null;
+let reportTimer: NodeJS.Timeout | null = null;
 function startEnforcement(): void {
   if (!enforceTimer) enforceTimer = setInterval(() => { void enforceTick(); }, 2000);
+  if (!reportTimer) { void reportDeviceApps(); reportTimer = setInterval(() => { void reportDeviceApps(); }, 30000); }
 }
 function stopEnforcement(): void {
   if (enforceTimer) { clearInterval(enforceTimer); enforceTimer = null; }
+  if (reportTimer) { clearInterval(reportTimer); reportTimer = null; }
 }
 
 app.setAppUserModelId('com.gameread.child');

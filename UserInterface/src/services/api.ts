@@ -1,5 +1,5 @@
 import type {
-  Alert, AgeBand, Assignment, Book, BookProgress, Child, LedgerEntry, LiveState,
+  Alert, AgeBand, Assignment, Book, BookProgress, Child, DeviceApp, LedgerEntry, LiveState,
   Preferences, Profile, ReadingLevel, ReadingSession, RewardSettings, Role, Rule, RuleKind,
   ScheduleBlock, Stats, Wallet,
 } from '@/types/db';
@@ -80,6 +80,11 @@ export interface GameReadApi {
     add(input: { child_id: string; kind: RuleKind; exe_name: string; path?: string | null }): Promise<Rule>;
     update(id: string, patch: Partial<Pick<Rule, 'kind' | 'exe_name' | 'path'>>): Promise<Rule>;
     remove(id: string): Promise<void>;
+  };
+
+  /** `device_apps` — apps the child's device reported running (read-only here). */
+  deviceApps: {
+    list(childId: string): Promise<DeviceApp[]>;
   };
 
   /** `reward_settings` (ratio + cap + required reading minutes). */

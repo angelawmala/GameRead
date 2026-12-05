@@ -46,7 +46,7 @@ export function AuthPage() {
     signUpMutation.mutate(
       { email: data.email, username: data.username, password: data.password, role: 'parent' },
       {
-        onSuccess: () => { toast.success('Account created successfully!'); navigate('/parent'); },
+        onSuccess: () => { toast.success('Account created.'); navigate('/parent'); },
         onError: (err) => toast.error(err.message),
       },
     );
@@ -56,7 +56,7 @@ export function AuthPage() {
     signInMutation.mutate(
       { identifier: data.identifier, password: data.password },
       {
-        onSuccess: () => { toast.success('Logged in successfully!'); navigate('/parent'); },
+        onSuccess: () => { toast.success('Logged in.'); navigate('/parent'); },
         onError: (err) => toast.error(err.message),
       },
     );

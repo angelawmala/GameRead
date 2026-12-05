@@ -120,6 +120,14 @@ export interface ScheduleBlock {
   kind: ScheduleKind;
 }
 
+/** An app the child's device reported running (for the parent's rule picker). */
+export interface DeviceApp {
+  child_id: string;
+  exe_name: string;
+  title: string | null;
+  last_seen: string;
+}
+
 export type AlertType = 'terminate_attempt' | 'file_modified' | 'clock_changed' | 'blocked_app';
 export type AlertSeverity = 'low' | 'medium' | 'high';
 export interface Alert {

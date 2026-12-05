@@ -17,6 +17,7 @@ export const keys = {
   sessions: (childId: string) => ['sessions', childId] as const,
   live: (childId: string) => ['live', childId] as const,
   rules: (childId: string) => ['rules', childId] as const,
+  deviceApps: (childId: string) => ['deviceApps', childId] as const,
   rewards: (childId: string) => ['rewards', childId] as const,
   exitPin: (childId: string) => ['exitPin', childId] as const,
   schedule: (childId: string) => ['schedule', childId] as const,
@@ -46,6 +47,8 @@ export const useLiveState = (childId: string | undefined) =>
   useQuery({ queryKey: keys.live(childId ?? ''), queryFn: () => api.sessions.getLiveState(childId!), enabled: !!childId });
 export const useRules = (childId: string | undefined) =>
   useQuery({ queryKey: keys.rules(childId ?? ''), queryFn: () => api.rules.list(childId!), enabled: !!childId });
+export const useDeviceApps = (childId: string | undefined) =>
+  useQuery({ queryKey: keys.deviceApps(childId ?? ''), queryFn: () => api.deviceApps.list(childId!), enabled: !!childId, refetchInterval: 15000 });
 export const useRewardSettings = (childId: string | undefined) =>
   useQuery({ queryKey: keys.rewards(childId ?? ''), queryFn: () => api.rewards.get(childId!), enabled: !!childId });
 export const useExitPinSet = (childId: string | undefined) =>

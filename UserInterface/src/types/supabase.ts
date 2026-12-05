@@ -99,6 +99,20 @@ export type Database = {
           },
         ]
       }
+      device_apps: {
+        Row: { child_id: string; exe_name: string; last_seen: string; title: string | null }
+        Insert: { child_id: string; exe_name: string; last_seen?: string; title?: string | null }
+        Update: { child_id?: string; exe_name?: string; last_seen?: string; title?: string | null }
+        Relationships: [
+          {
+            foreignKeyName: "device_apps_child_id_fkey"
+            columns: ["child_id"]
+            isOneToOne: false
+            referencedRelation: "children"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       book_progress: {
         Row: { book_id: string; child_id: string; current_page: number }
         Insert: { book_id: string; child_id: string; current_page?: number }

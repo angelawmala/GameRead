@@ -51,7 +51,7 @@ function boot(): void {
   const el = (id: string): HTMLElement => document.getElementById(id) as HTMLElement;
   const val = (id: string): string => (el(id) as HTMLInputElement).value;
   const setStatus = (text: string): void => { const s = document.getElementById('status'); if (s) s.textContent = text; };
-  const fail = (where: string, e: unknown): void => setStatus(`${where} failed: ${e instanceof Error ? e.message : String(e)}`);
+  const fail = (where: string, e: unknown): void => { console.error('[GameRead]', where, e); setStatus('Something went wrong. Please try again, or ask a grown-up.'); };
   const mmss = (total: number): string => {
     const s = Math.max(0, Math.round(total));
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
@@ -59,11 +59,11 @@ function boot(): void {
   const initials = (name: string): string =>
     name.trim().split(/\s+/).slice(0, 2).map((w) => w[0] ?? '').join('').toUpperCase() || '··';
 
-  window.addEventListener('error', (e) => setStatus('Script error: ' + e.message));
-  window.addEventListener('unhandledrejection', (e) => setStatus('Unhandled rejection: ' + String(e.reason)));
+  window.addEventListener('error', (e) => console.error('[GameRead]', e.message));
+  window.addEventListener('unhandledrejection', (e) => console.error('[GameRead]', e.reason));
 
   const api = (window as unknown as { child?: ChildApi }).child;
-  if (!api) { setStatus('ERROR: bridge missing (preload did not load).'); return; }
+  if (!api) { console.error('[GameRead] preload bridge missing'); setStatus('Something went wrong starting the app. Please close it and open it again.'); return; }
 
   let currentChild: PairedChild | null = null;
   const AVATARS: AvatarPreset[] = (window as unknown as { GAMEREAD_AVATARS?: AvatarPreset[] }).GAMEREAD_AVATARS || [];
@@ -373,7 +373,7 @@ function boot(): void {
     setStatus(`Opening “${book.title}”…`);
     api!.bookContent(book.id)
       .then((r) => {
-        if (r.error || !r.text) { setStatus('Could not open book: ' + (r.error ?? 'no content')); return; }
+        if (r.error || !r.text) { console.error('[GameRead] open book:', r.error); setStatus('Sorry, this book could not be opened. Try another one, or ask a grown-up.'); return; }
         bookText = r.text.replace(/\r\n/g, '\n');
         currentBookId = book.id; bookmarks = [];
         el('reader-title').textContent = book.title;
@@ -721,7 +721,7 @@ function boot(): void {
     if (!/^\d{6}$/.test(code)) { setStatus('Enter a valid 6-digit code.'); return; }
     setStatus('Pairing…');
     api!.pair(code)
-      .then((r) => { if (!r.ok) { setStatus('Pairing failed: ' + (r.error ?? 'unknown error')); return; } refresh(); })
+      .then((r) => { if (!r.ok) { console.error('[GameRead] pairing:', r.error); setStatus("That code didn't work. Check it with your grown-up and try again."); return; } refresh(); })
       .catch((e) => fail('Pairing', e));
   };
 
